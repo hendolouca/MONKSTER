@@ -123,8 +123,9 @@ jobs:
             "themeColor": "#071018",
             "navigationColor": "#071018",
             "backgroundColor": "#071018",
-            "enableNotifications": false,
+            "enableNotifications": true,
             "enableMicrophone": true,
+            "features": {"horizonPlatformSDK": {"enabled": true}},
             "startUrl": "/MONKSTER/?app=1",
             "iconUrl": "http://127.0.0.1:8123/icon-512.png",
             "webManifestUrl": "http://127.0.0.1:8123/manifest.webmanifest",
@@ -139,6 +140,12 @@ jobs:
           }
           JSON
           bubblewrap update --skipVersionUpgrade
+          # keep the part that asks for the microphone, leave out the store part, and never ask about notifications
+          sed -i '/horizonplatformsdk/Id' app/build.gradle
+          D=$(find app/src/main/java -name DelegationService.java)
+          sed -i '/HorizonPlatformSdk/d' "$D"
+          sed -i '/POST_NOTIFICATIONS/d' app/src/main/AndroidManifest.xml
+          grep -q 'horizonpermissions' app/build.gradle && grep -q 'PermissionRequestExtraCommandHandler()' "$D" && grep -q 'RECORD_AUDIO' app/src/main/AndroidManifest.xml || { echo "::error::The microphone question is missing from the app"; exit 1; }
           sed -i 's/jcenter()/mavenCentral()/' build.gradle app/build.gradle
           sed -i 's/compileSdkVersion 32/compileSdkVersion 36/; s/targetSdkVersion 32/targetSdkVersion 34/; s#http://127.0.0.1:8123/#https://hendolouca.github.io/MONKSTER/#' app/build.gradle
           bubblewrap build --skipPwaValidation
