@@ -38,6 +38,34 @@ if(!/OculusBrowser|Quest/i.test(navigator.userAgent)){
   document.getElementById('msg').textContent='This game only works on a Meta Quest headset. Open this page in the Browser on your Quest to play.';
   return;
 }
+// ---- the head light: shines from your eyes by itself wherever it is dark, as far as the flashlight, and never runs out.
+// It is part of how every surface is drawn, so it lights places the flashlight can't reach too.
+const HEADL=new Float32Array([0,32,0.9,0.975]); // how bright, how far in metres, and the edges of the beam
+{
+  const C=THREE.ShaderChunk;
+  for(const k of ['basic','lambert','phong'])THREE.ShaderLib[k].uniforms.headL={value:HEADL};
+  C.common+='\nvarying vec3 vHL;\n';
+  C.project_vertex+='\nvHL=mvPosition.xyz;\n';
+  C.color_fragment='#define HEADLIT\n'+C.color_fragment;
+  C.fog_fragment=`
+#ifdef HEADLIT
+  if(headL[0]>0.004){
+    float hd=length(vHL);vec3 hv=vHL/max(hd,0.001);
+    float hs=smoothstep(headL[2],headL[3],-hv.z)*max(0.0,1.0-hd/headL[1])*headL[0];
+    if(hs>0.002){
+      #ifdef PHONG
+        vec3 ha=diffuseColor.rgb*vec3(1.0,0.945,0.82)*max(dot(normal,-hv),0.0)*hs;gl_FragColor.rgb+=min(ha,vec3(1.0))*(1.0-clamp(gl_FragColor.rgb,0.0,1.0)); // never on top of what the flashlight already lights up
+      #else
+        vec3 hn=normalize(cross(dFdx(vHL),dFdy(vHL)));vec3 hc=diffuseColor.rgb;
+        hc*=min(3.5,max(1.0,0.42/max(max(hc.r,max(hc.g,hc.b)),0.02)));
+        gl_FragColor.rgb=max(gl_FragColor.rgb,min(gl_FragColor.rgb+hc*vec3(1.0,0.945,0.82)*(0.3+0.7*abs(dot(hn,hv)))*hs*0.6,vec3(1.0)));
+      #endif
+    }
+  }
+#endif
+`+C.fog_fragment;
+  C.color_pars_fragment+='\nuniform float headL[4];\n';
+}
 // the world is built in small pieces, so the browser never thinks the page has frozen
 let READY=false,lastTick=performance.now();const barFill=document.querySelector('#bar i');
 const tick=async k=>{
@@ -1123,6 +1151,17 @@ function climbable(pt){
   if(k>13.2)return Math.hypot(dx,dz)<6.1;
   const half=4.9-0.1*Math.max(0,k);return Math.abs(dx)<half&&Math.abs(dz)<half;
 }
+// The movement settings and method are Gorilla Tag's own, from the locomotion code its makers share:
+// github.com/Another-Axiom/GorillaLocomotion, MIT License, Copyright (c) 2021 Another-Axiom.
+// Permission is granted, free of charge, to use, copy, modify, publish and sell copies, provided this notice is kept. It comes with no warranty of any kind.
+const GT={limit:0.4,jump:1.1,top:6.5,frames:8/72,reach:1.5,unstick:1,slip:0.001,slipBoth:0.03,gravity:9.81,friction:0.6};
+const trail={last:null}; // how your body has really moved over the last 8 frames is kept in history
+function trailAdd(p,dt){
+  if(trail.last){const v=p.clone().sub(trail.last);if(v.length()<Math.max(0.6,dt*25)){v.dt=dt;history.push(v);}else history.length=0;}
+  let time=history.reduce((a,v)=>a+v.dt,0);while(history.length>1&&time-history[0].dt>=GT.frames-1e-6)time-=history.shift().dt;
+  trail.last=(trail.last||new THREE.Vector3()).copy(p);
+}
+function trailSpeed(out){out.set(0,0,0);let time=0;for(const v of history){out.add(v);time+=v.dt;}return time?out.divideScalar(Math.max(time,GT.frames)):out;}
 let free=0;
 const MODS={arms:false,clip:false,plat:false,gun:false,pads:[null,null],trig:false};
 function swing(dt){
@@ -1138,35 +1177,33 @@ function swing(dt){
   for(const h of hands){
     h.local=h.grip.getWorldPosition(new THREE.Vector3()).sub(drawn);
     if(MODS.arms)h.local.sub(head).multiplyScalar(1.5).add(head);
+    const reach_=h.local.distanceTo(head),most=MODS.arms?GT.reach*1.5:GT.reach;if(reach_>most)h.local.sub(head).multiplyScalar(most/reach_).add(head);
     const pt=h.local.clone().add(rig.position),hit=touch(pt),pad=platHold(h,pt);
     h.rest=null;
     if(h.climb&&(!h.anchor||still||h.squeeze<0.5)){h.climb=false;h.anchor=null;if(!still&&!h.pad)vel.multiplyScalar(0.3);h.pad=false;}
     if(still){h.anchor=null;h.rest=hit;if(hit)resting++;}
     else if(h.climb||(h.squeeze>=0.5&&(pad||climbable(pt)))){if(!h.climb){h.anchor=pt.clone();h.climb=true;h.pad=pad;}push.add(h.anchor).sub(pt);n++;}
-    else if(hit){if(!h.anchor)h.anchor=hit;push.add(h.anchor).sub(pt);n++;}
+    else if(hit){ // your hand sticks where it lands, slipping only a tiny bit, until you lift it or it is left a metre behind
+      if(!h.anchor||h.anchor.distanceTo(pt)>GT.unstick)h.anchor=hit;else h.anchor.lerp(hit,hands.every(q=>q.anchor)?GT.slipBoth:GT.slip);
+      push.add(h.anchor).sub(pt);n++;}
     else h.anchor=null;
   }
+  const both=hands.every(h=>h.anchor||h.was);hands.forEach(h=>{h.was=!!h.anchor;});
   if(still){
     vel.set(0,0,0);history.length=0;
     rig.position.y=floorAt(rig.position.x,rig.position.z,rig.position.y);
     if(armsHold&&++armsHold>10&&!resting)armsHold=0;
   }else if(n){
-    push.divideScalar(n);rig.position.add(push);
-    history.push(push.clone().divideScalar(dt));if(history.length>6)history.shift();
-    vel.set(0,0,0);history.forEach(v=>vel.add(v));vel.multiplyScalar(1.23/history.length);
-    const boost=rig.position.x<-300&&rig.position.x>-700?0.7:0,fast=vel.length();if(boost&&fast>1)vel.multiplyScalar((fast+boost)/fast); // 0.7 m/s quicker in the car park
-    vel.clampLength(0,TOP_SPEED+boost);
+    push.divideScalar(both?2:n);rig.position.add(push);
+    trailAdd(rig.position,dt);trailSpeed(vel);const fast=vel.length(),boost=rig.position.x<-300&&rig.position.x>-700?0.7:0; // 0.7 m/s quicker in the car park
+    if(fast>GT.limit)vel.multiplyScalar(Math.min(GT.jump*fast+boost,GT.top+boost)/fast);else vel.set(0,0,0);
   }else{
-    vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);
+    vel.y-=GT.gravity*dt;rig.position.addScaledVector(vel,dt);trailAdd(rig.position,dt);
   }
   const floor=floorAt(rig.position.x,rig.position.z,rig.position.y);
-  if(rig.position.y<=floor){rig.position.y=floor;vel.y=Math.max(0,vel.y);if(!n){vel.x*=0.9;vel.z*=0.9;}}
+  if(rig.position.y<=floor){rig.position.y=floor;vel.y=Math.max(0,vel.y);if(!n){const f=Math.hypot(vel.x,vel.z),k=f>0?Math.max(0,f-GT.friction*GT.gravity*dt)/f:0;vel.x*=k;vel.z*=k;}} // your body drags to a stop on the floor
   rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(150,rig.position.z));
   free=n?0:free+dt;
-  if(!n&&!still&&vel.y<1.5&&rig.position.y-floor<0.35){ // lifting your arms stops you: no sliding
-    const raised=hands.every(h=>h.local.y>head.y-0.3);
-    if(raised||free>0.25){const k=Math.exp(-(raised?30:10)*dt);vel.x*=k;vel.z*=k;}
-  }
   if(rig.position.x>1200&&rig.position.y>WT.deck-0.1&&rig.position.y<WT.deck+3){ // on the walkway: the tank is solid
     const dx=rig.position.x+head.x-WT.x,dz=rig.position.z+head.z-WT.z,d=Math.hypot(dx,dz)||1;
     if(d<4.95){rig.position.x+=dx/d*(4.95-d);rig.position.z+=dz/d*(4.95-d);}
@@ -1445,6 +1482,8 @@ function courseHold(x,z,m){
   }
 }
 await tick(0.224);box(5,0.04,7,HUTX+1.5,0.02,HUTZ,wood);box(3,0.04,1.5,HUTX-2.5,0.02,HUTZ+2.75,wood);box(3,0.04,0.5,HUTX-2.5,0.02,HUTZ-3.25,wood);
+// boards round the stairway's edge, so no gap shows between the floor and the stone when it opens
+box(0.24,0.16,5.04,HUTX-1.05,-0.045,HUTZ-0.5,wood);box(0.14,0.16,5.04,HUTX-3.93,-0.045,HUTZ-0.5,wood);box(3,0.16,0.14,HUTX-2.5,-0.045,HUTZ+2.03,wood);box(3,0.16,0.14,HUTX-2.5,-0.045,HUTZ-3.03,wood);
 const lid=new THREE.Mesh(new THREE.BoxGeometry(3,0.05,5),wood);lid.position.set(HUTX-2.5,0.02,HUTZ-0.5);scene.add(lid);
 const foot=new THREE.Mesh(new THREE.BoxGeometry(3.2,3.4,0.1),new THREE.MeshPhongMaterial({map:stoneTex(0.8),specular:0x111111,shininess:8}));foot.position.set(HUTX,-18.4,HUTZ-2.02);scene.add(foot); // shuts the bottom until the code is right
 const stairs=new THREE.Group();scene.add(stairs);stairs.visible=false;
@@ -1539,7 +1578,6 @@ await tick(0.228);addEventListener('pointerdown',sounds);addEventListener('keydo
 let drop=0,turned=false;
 await tick(0.229);let frames=0,bWas=false,xWas=false;
 // arm calibration: measure how far YOUR hands hang below your eyes, then set the floor to match
-const TOP_SPEED=12; // only a safety limit, so a glitch cannot fling you through a wall
 let fitSign=null,fitTime=0;
 function askFit(line1,line2,secs=600){
   if(!fitSign){fitSign=panel(0.7,0.2,700,200);fitSign.m.material.depthTest=false;fitSign.m.renderOrder=20;}
@@ -2224,9 +2262,10 @@ let voice=null,voiceAsked=null,voiceSince=0;
 await tick(0.282);const ringing=new Map(),heard=new Map();
 window.heardCount=()=>heard.size;
 const micTrack=()=>voice&&voice.getAudioTracks()[0];
+const inApp=/[?&]app=1/.test(location.search)||!!window.getDigitalGoodsService; // the installed app, not the browser
 function voiceHelp(){
   if(voiceState==='ON')return ['YOUR VOICE: '+'|'.repeat(MICBAR.level)];
-  if(voiceState==='ASKING')return ['THE HEADSET IS ASKING.','PRESS 1 AGAIN TO LEAVE VR,','THEN TAP ALLOW'];
+  if(voiceState==='ASKING')return inApp?['YOUR HEADSET IS ASKING.','CHOOSE ALLOW. IF YOU CAN\'T','SEE IT, PRESS 1 AGAIN']:['THE HEADSET IS ASKING.','PRESS 1 AGAIN TO LEAVE VR,','THEN TAP ALLOW'];
   if(voiceState==='BLOCKED')return ['ALLOW THE MICROPHONE FOR','MONKSTER IN YOUR QUEST','SETTINGS, THEN PRESS 1'];
   if(voiceState==='NO MIC FOUND')return ['CHECK YOUR HEADSET MIC,','THEN PRESS 1'];
   return [];
@@ -2236,22 +2275,35 @@ function voiceStart(){
   voiceState='ASKING';voiceSince=performance.now();show();
   const media=navigator.mediaDevices;
   return voiceAsked=(media?media.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}):Promise.reject(new Error('none'))).then(v=>{
-    voice=v;const t=micTrack();t.enabled=me.mic!==false;voiceState=t.enabled?'ON':'OFF';
+    if(voice){for(const t of v.getTracks())t.stop();return;} // already answered another time
+    voice=v;micOK=true;const t=micTrack();t.enabled=me.mic!==false;voiceState=t.enabled?'ON':'OFF';
     for(const c of ringing.values())c.close();ringing.clear(); // ring everyone again with the working mic
     t.onended=()=>{if(voice!==v)return;voice=null;MICBAR.stop();for(const c of ringing.values())c.close();ringing.clear();voiceState='OFF';show();if(me.mic!==false)voiceStart();}; // the headset took the mic away (it went to sleep): get it back
     MICBAR.start(v);
-  },e=>{voiceState=e.name==='NotFoundError'||e.name==='NotReadableError'?'NO MIC FOUND':'BLOCKED';}).then(()=>{voiceAsked=null;show();});
+  },e=>{if(voice)return;voiceState=e.name==='NotFoundError'||e.name==='NotReadableError'?'NO MIC FOUND':'BLOCKED';}).then(()=>{voiceAsked=null;show();});
 }
 async function voiceSet(on){
   me.mic=on;saveMe();
   if(on&&!voice){
     const s_=renderer.xr.isPresenting&&renderer.xr.getSession();
-    if(voiceAsked&&s_&&performance.now()-voiceSince>1500){s_.end();return;} // the question can only be answered outside VR
+    if(voiceAsked&&performance.now()-voiceSince>1500){if(inApp)voiceAsked=null;else if(s_){s_.end();return;}} // the app asks again; in the browser it can only be answered outside VR
     await voiceStart();
   }
   const t=micTrack();if(t){t.enabled=on;voiceState=on?'ON':'OFF';}else if(!on&&!voiceAsked)voiceState='OFF';
   show();if(t||!on)askFit('MIC '+voiceState,on?'FRIENDS CAN HEAR YOU':'YOU ARE MUTED',2);
 }
+// going into the game: if the mic isn't allowed yet, ask, and say so in front of you
+function askMic(){
+  if(voice||me.mic===false)return;
+  if(voiceAsked&&performance.now()-voiceSince>2500)voiceAsked=null; // the first question was never seen: ask again
+  askFit('ALLOW YOUR MICROPHONE?','CHOOSE ALLOW SO FRIENDS CAN HEAR YOU',8);
+  voiceStart().then(()=>{
+    if(voice)askFit('MIC ON','FRIENDS CAN HEAR YOU',3);
+    else askFit('MIC NOT ALLOWED','COMPUTER > MIC SHOWS HOW TO TURN IT ON',7);
+  });
+}
+// back from the headset's settings or a question box: try again quietly
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&READY&&!voice&&!voiceAsked&&me.mic!==false&&voiceState==='BLOCKED')voiceStart();});
 function voiceToggle(){const t=micTrack();return voiceSet(!(t&&t.enabled));}
 // a little bar on the computer that moves when you talk, so you can see the mic working
 const MICBAR={level:0,node:null,data:null,src:null,
@@ -2773,13 +2825,76 @@ const FITS={
     hand:boneMat}
 };
 // head pieces, built fresh for each gorilla
+// ---- the afro: thick and dark, nearly flat on top, straight across the forehead, with a tuft sticking out at one side ----
+let AFRO=null;
+function afroParts(){ // made once, then shared by everyone who wears it
+  if(AFRO)return AFRO;
+  let q=4242;const r=()=>(q=(q*48271)%2147483647)/2147483647,cv=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t;};
+  const curl_=(g,x,y,s_,col,w)=>{g.strokeStyle=col;g.lineWidth=w;g.beginPath();const a=r()*6.3,n=9+r()*8;for(let i=0;i<n;i++){const t=a+i*0.85,k=s_*(0.35+0.65*i/n);g.lineTo(x+Math.cos(t)*k+i*s_*0.05,y+Math.sin(t)*k);}g.stroke();};
+  const coat_=cv(512,512,(g,w,h)=>{g.fillStyle='#110c0a';g.fillRect(0,0,w,h);for(let i=0;i<2600;i++){const x=r()*w,y=r()*h,c=r();for(const dx of [0,w,-w])if(x+dx>-20&&x+dx<w+20)curl_(g,x+dx,y,5+r()*7,c<0.45?'rgba(4,3,3,.75)':c<0.85?'rgba(46,34,28,.55)':'rgba(78,59,48,.5)',1+r()*1.6);}});
+  coat_.repeat.set(5,2);
+  const wisp=cv(256,256,(g,w,h)=>{for(let i=0;i<30;i++){const k=r();g.strokeStyle='rgb('+(12+k*26|0)+','+(9+k*18|0)+','+(8+k*14|0)+')';g.lineWidth=4+r()*3;let x=40+r()*(w-80),y=h-r()*60,a=r()*6.3;const s_=r()<0.5?-1:1,c=8+r()*7;g.beginPath();for(let j=0;j<44&&y>10;j++){a+=0.5*s_;x+=Math.cos(a)*c;y+=Math.sin(a)*c-2.2;const e=Math.abs(x-w/2)/(w/2);if(e>0.92)break;g[j?'lineTo':'moveTo'](x,y);}g.stroke();}}); // little springy coils
+  // how far out the hair goes, looking round the head (a) and down from the crown (t: 0 to 1)
+  const lump=(x,y,z)=>Math.sin(x*41+1)*Math.sin(y*37+2)*Math.sin(z*43)*0.5+Math.sin(x*83+y*31)*Math.sin(z*79+y*47+1)*0.32+Math.sin(x*21+z*17+3)*0.3;
+  const spot_=(a,t)=>{
+    const c=Math.cos(a),s_=Math.sin(a),front=Math.max(0,-s_),back=Math.max(0,s_); // front of the face is -z
+    const low=front>0.62?0.078:front>0?0.078-(0.62-front)/0.62*0.085:-0.007-back*0.075; // straight hairline, down past the ears, lower at the neck
+    const e=2/2.9,u=t*Math.PI/2,up=Math.pow(Math.max(0,Math.cos(u)),e),out=Math.pow(Math.sin(u),e),top=0.288-c*-0.012;
+    const w=0.196,d=0.205,rr=Math.pow(Math.pow(Math.abs(c)/w,2.5)+Math.pow(Math.abs(s_)/d,2.5),-1/2.5),taper=1-0.16*Math.max(0,(t-0.62)/0.38);
+    const p=new THREE.Vector3(c*rr*out*taper,low+(top-low)*up,s_*rr*out*taper+0.012);
+    const k=0.02*lump(p.x,p.y,p.z)*Math.min(1,(1-t)*5+0.15);p.x+=c*k;p.z+=s_*k;p.y+=k*up*0.8;
+    const ja=Math.atan2(Math.sin(a-(Math.PI+0.35)),Math.cos(a-(Math.PI+0.35))),j=Math.exp(-(ja*ja)/0.09-((t-0.66)*(t-0.66))/0.022); // the tuft
+    p.x-=j*0.075;p.y-=j*0.018;p.z-=j*0.012;return p;
+  };
+  const P=[],U=[],I=[],A=84,T=34;
+  for(let j=0;j<=T+1;j++)for(let i=0;i<=A;i++){const a=i/A*6.28318,p=spot_(a,Math.min(1,j/T));if(j>T){p.x*=0.62;p.z*=0.62;p.y+=0.01;}P.push(p.x,p.y,p.z);U.push(i/A,j/T);}
+  for(let j=0;j<=T;j++)for(let i=0;i<A;i++){const a=j*(A+1)+i,b=a+A+1;I.push(a,a+1,b,b,a+1,b+1);}
+  const core=new THREE.BufferGeometry();core.setAttribute('position',new THREE.Float32BufferAttribute(P,3));core.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));core.setIndex(I);core.computeVertexNormals();
+  {const N=core.attributes.normal;for(let j=0;j<=T;j++){const a=j*(A+1),b=a+A,x=N.getX(a)+N.getX(b),y=N.getY(a)+N.getY(b),z=N.getZ(a)+N.getZ(b),l=Math.hypot(x,y,z)||1;for(const k of [a,b])N.setXYZ(k,x/l,y/l,z/l);}}
+  // hundreds of little curls standing up all over it, so the edge is soft and fuzzy
+  const p2=[],u2=[],n2=[],up=new THREE.Vector3(),side=new THREE.Vector3(),n=new THREE.Vector3();
+  for(let i=0;i<900;i++){
+    const a=r()*6.283,t=Math.sqrt(r())*0.985,p=spot_(a,t),b=spot_(a+0.03,t),c=spot_(a,Math.min(1,t+0.03)+(t>0.97?-0.06:0));
+    n.crossVectors(c.clone().sub(p),b.clone().sub(p)).normalize();if(t>0.97)n.negate();if(n.dot(new THREE.Vector3(p.x,p.y-0.1,p.z))<0)n.negate();
+    up.copy(n).add(new THREE.Vector3((r()-0.5)*0.7,(r()-0.5)*0.7+0.05,(r()-0.5)*0.7)).normalize();side.set(r()-0.5,r()-0.5,r()-0.5).cross(up).normalize();
+    const h=0.03+r()*0.022,w=0.019+r()*0.011;p.addScaledVector(up,-0.012);
+    const v=[[-1,0],[1,0],[1,1],[-1,0],[1,1],[-1,1]];for(const [x,y] of v){p2.push(p.x+side.x*w*x+up.x*h*y,p.y+side.y*w*x+up.y*h*y,p.z+side.z*w*x+up.z*h*y);u2.push(x*0.5+0.5,y*0.94+0.03);n2.push(n.x,n.y,n.z);}
+  }
+  const fuzz=new THREE.BufferGeometry();fuzz.setAttribute('position',new THREE.Float32BufferAttribute(p2,3));fuzz.setAttribute('uv',new THREE.Float32BufferAttribute(u2,2));fuzz.setAttribute('normal',new THREE.Float32BufferAttribute(n2,3));
+  return AFRO=[[core,new THREE.MeshPhongMaterial({map:coat_,bumpMap:coat_,bumpScale:0.004,specular:0x1a1512,shininess:10,emissive:0x050403})],[fuzz,new THREE.MeshPhongMaterial({map:wisp,alphaTest:0.4,side:THREE.DoubleSide,specular:0x1a1512,shininess:10,emissive:0x040302})]];
+}
+// ---- the green mohawk: a tall fan of spikes from the forehead over to the neck, dark at the roots and bright at the tips ----
+let MOHAWK=null;
+function mohawkParts(){
+  if(MOHAWK)return MOHAWK;
+  let q=777;const r=()=>(q=(q*48271)%2147483647)/2147483647;
+  const c=document.createElement('canvas');c.width=128;c.height=256;const g=c.getContext('2d'),l=g.createLinearGradient(0,256,0,0);
+  l.addColorStop(0,'#053a12');l.addColorStop(0.3,'#0d8a2b');l.addColorStop(0.7,'#22d64a');l.addColorStop(1,'#8dff7a');g.fillStyle=l;g.fillRect(0,0,128,256);
+  for(let i=0;i<150;i++){const x=r()*128;g.strokeStyle=r()<0.55?'rgba(0,45,12,.38)':'rgba(190,255,160,.30)';g.lineWidth=0.8+r()*1.8;g.beginPath();g.moveTo(x,256);g.quadraticCurveTo(x+(r()-0.5)*14,130,x+(r()-0.5)*22,0);g.stroke();}
+  const t=new THREE.CanvasTexture(c);t.anisotropy=8;t.wrapS=THREE.RepeatWrapping;
+  const P=[],U=[],N=[],v=(p,u,w,n)=>{P.push(p.x,p.y,p.z);U.push(u,w);N.push(n.x,n.y,n.z);};
+  // the scalp along the middle: a is the angle back from straight up, forehead at the front to the neck
+  const SCALP=a=>0.162+0.028*Math.pow(Math.max(0,Math.cos(a)),1.4),at=a=>{const k=SCALP(a);return new THREE.Vector3(0,Math.cos(a)*k,Math.sin(a)*k);};
+  const lock=(a,x,len,wid,thick,lean,side)=>{ // one pointed lock: a flattened, slightly curved cone
+    const b=at(a),n=new THREE.Vector3(0,Math.cos(a+lean),Math.sin(a+lean)),f=new THREE.Vector3(0,-Math.sin(a+lean),Math.cos(a+lean)),s_=new THREE.Vector3(1,0,0),S=6,A=8,ring=[];b.x=x;b.addScaledVector(n,-0.03);
+    for(let j=0;j<=S;j++){const h=j/S,w=Math.pow(1-h,0.75),m=b.clone().addScaledVector(n,h*(len+0.03)).addScaledVector(f,h*h*len*0.16);m.x+=side*h*h*len;ring.push([...Array(A+1)].map((_,i)=>{const k=i/A*6.28318;return {p:m.clone().addScaledVector(s_,Math.cos(k)*thick*w).addScaledVector(f,Math.sin(k)*wid*w),n:s_.clone().multiplyScalar(Math.cos(k)/thick).addScaledVector(f,Math.sin(k)/wid).normalize().addScaledVector(n,0.25).normalize(),u:i/A};}));}
+    for(let j=0;j<S;j++)for(let i=0;i<A;i++){const q0=ring[j][i],q1=ring[j][i+1],q2=ring[j+1][i+1],q3=ring[j+1][i],h=j/S,k=(j+1)/S;v(q0.p,q0.u,h,q0.n);v(q1.p,q1.u,h,q1.n);v(q2.p,q2.u,k,q2.n);v(q0.p,q0.u,h,q0.n);v(q2.p,q2.u,k,q2.n);v(q3.p,q3.u,k,q3.n);}
+  };
+  const from=-0.9,to=1.95,tall=a=>{const k=Math.max(0,(a-from)/(to-from));return 0.1+0.135*Math.sin(Math.PI*Math.min(1,Math.pow(k,0.72)*0.93+0.07));};
+  for(let i=0;i<13;i++){const a=from+(to-from)*i/12;lock(a,0,tall(a),0.036,0.026,0.06,0);} // the big spikes
+  for(let i=0;i<70;i++){const a=from-0.02+(to-from+0.04)*r(),e=r()-0.5;lock(a,e*0.04,tall(a)*(0.55+r()*0.42),0.014+r()*0.01,0.008+r()*0.006,(r()-0.5)*0.24,e*0.22);} // and the hair between them
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(P,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));geo.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));
+  return MOHAWK=[geo,new THREE.MeshPhongMaterial({map:t,side:THREE.DoubleSide,specular:0x2c5a34,shininess:30,emissive:0x04220a})];
+}
 function headPiece(kind){
   const g=new THREE.Group();g.userData.soft=true;
   const add=(geo,mat,x,y,z,sx=1,sy=1,sz=1)=>part(g,geo,mat,x,y,z,sx,sy,sz);
   const cyl=(a,b,h)=>new THREE.CylinderGeometry(a,b,h,24);
   // hats are pulled down to brow height, so the head sits inside them
   const band=(r,h,y,mat)=>add(cyl(r,r,h),mat,0,y,0,1,1,1.12);
-  if(kind==='party'){
+  if(kind==='mohawk')add(...mohawkParts(),0,0,0);
+  else if(kind==='afro'){for(const [geo,mat] of afroParts())add(geo,mat,0,0,0);}
+  else if(kind==='party'){
     add(new THREE.ConeGeometry(0.152,0.32,32),redMat,0,0.245,0,1,1,1.12);
     for(let i=0;i<3;i++){const h=0.055+i*0.075,o=add(new THREE.TorusGeometry(0.152*(1-h/0.32)+0.002,0.009,8,32),yellowMat,0,0.085+h,0,1,1.12,1);o.rotation.x=Math.PI/2;}
     add(ball,yellowMat,0,0.41,0,0.03,0.03,0.03);
@@ -2854,7 +2969,8 @@ const ITEMS=[
   {v:'clown',name:'CLOWN OUTFIT',slot:'fit',price:1000},{v:'propeller',name:'PROPELLER CAP',slot:'hat',price:500},
   {v:'skeleton',name:'SKELETON OUTFIT',slot:'fit',price:1000},{v:'pumpkin',name:'PUMPKIN HEAD',slot:'hat',price:800},
   {v:'top',name:'TOP HAT',slot:'hat',price:500},{v:'crown',name:'GOLD CROWN',slot:'hat',price:1500},
-  {v:'santa',name:'SANTA HAT',slot:'hat',price:400},{v:'antlers',name:'ANTLERS',slot:'hat',price:600}
+  {v:'santa',name:'SANTA HAT',slot:'hat',price:400},{v:'antlers',name:'ANTLERS',slot:'hat',price:600},
+  {v:'afro',name:'AFRO',slot:'hat',price:300},{v:'mohawk',name:'GREEN MOHAWK',slot:'hat',price:300}
 ];
 const inSlot=slot=>ITEMS.filter(i=>i.slot===slot).map(i=>i.v);
 // a look received from another player: only ever wear things that exist
@@ -3092,7 +3208,8 @@ const STALLS=[
   {name:'CIRCUS',side:-1,z:10.5,items:['clown','propeller'],main:0xd81f2a,trim:0xf4f1e8},
   {name:'SPOOKY',side:1,z:-0.5,items:['skeleton','pumpkin'],main:0x2a1840,trim:0xf07a12},
   {name:'ROYAL',side:1,z:5,items:['top','crown'],main:0x6b0f1a,trim:0xffc21c},
-  {name:'WINTER',side:1,z:10.5,items:['santa','antlers'],main:0x1f5b8f,trim:0xeaf6ff}
+  {name:'WINTER',side:1,z:10.5,items:['santa','antlers'],main:0x1f5b8f,trim:0xeaf6ff},
+  {name:'HAIR',side:1,z:14.9,items:['afro','mohawk'],main:0x3b2a5c,trim:0xffd93d}
 ];
 function stall(t){
   const s=t.side,wx=M+s*9.8,fx=M+s*8.85,z=t.z,ry=-s*Math.PI/2,main=solid(t.main),trim=solid(t.trim),wood_=solid(0x3a2414);
@@ -3106,7 +3223,7 @@ function stall(t){
   sign(t.name,2.3,0.42,hex(t.main),hex(t.trim),fx-s*0.24,2.42,z,ry);
   // the two things on show, on stands on the counter
   t.items.forEach((v,k)=>{
-    const it=ITEMS.find(i=>i.v===v),g=new THREE.Group(),dz=(k?1:-1)*s*0.68;
+    const it=ITEMS.find(i=>i.v===v),g=new THREE.Group(),dz=t.items.length<2?0:(k?1:-1)*s*0.68;
     g.position.set(fx+s*0.3,1.33,z+dz);g.rotation.y=s*Math.PI/2;g.scale.setScalar(1.25);scene.add(g);
     part(g,ball,solid(0x6d6a66),0,0,0,0.13,0.12,0.14);
     part(g,ball,blackMat,-0.045,0.015,-0.13,0.016,0.016,0.012);part(g,ball,blackMat,0.045,0.015,-0.13,0.016,0.016,0.012);
@@ -3121,7 +3238,7 @@ function stall(t){
   b.draw=()=>{
     const g=b.g;g.fillStyle='#10131c';g.fillRect(0,0,720,240);g.textAlign='center';
     t.items.forEach((v,k)=>{
-      const it=ITEMS.find(i=>i.v===v),x=k*360,owned=me.owned.includes(v),on=me[it.slot]===v,trying=trial[it.slot]===v;
+      const it=ITEMS.find(i=>i.v===v),x=t.items.length<2?180:k*360,owned=me.owned.includes(v),on=me[it.slot]===v,trying=trial[it.slot]===v;
       g.fillStyle=on?'#19b34a':trying?'#ffd93d':'#d8dedc';g.fillRect(x+10,10,340,220);
       g.fillStyle=on?'#ffffff':'#111111';g.font='bold 38px sans-serif';g.fillText(it.name,x+180,84,320);
       g.font='bold 34px sans-serif';g.fillText(owned?(on?'WEARING':'YOU OWN THIS'):it.price+' TOKENS',x+180,146,320);
@@ -3130,7 +3247,7 @@ function stall(t){
     b.tex.needsUpdate=true;
   };
   stallBoards.push(b);
-  screens.push([b,uv=>buy(ITEMS.find(i=>i.v===t.items[uv.x<0.5?0:1]))]);
+  screens.push([b,uv=>buy(ITEMS.find(i=>i.v===t.items[t.items.length<2||uv.x<0.5?0:1]))]);
 }
 STALLS.forEach(stall);
 // a few props so each theme reads from across the shop
@@ -3936,7 +4053,7 @@ function snapTurn(){
   const at=new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera(camera).matrixWorld).sub(rig.position);at.y=0;
   const turned=at.clone().applyAxisAngle(UP,a);
   rig.position.add(at).sub(turned);rig.rotation.y+=a;
-  vel.applyAxisAngle(UP,a);history.forEach(v=>v.applyAxisAngle(UP,a));hands.forEach(h=>h.anchor=null);
+  vel.applyAxisAngle(UP,a);history.forEach(v=>v.applyAxisAngle(UP,a));trail.last=null;hands.forEach(h=>h.anchor=null);
 }
 // punch mod: a friend's fast hand sends you flying, but only while you are both off the ground
 const offGround=()=>renderer.xr.isPresenting&&hands.every(h=>!h.anchor);
@@ -3978,11 +4095,11 @@ function shadeAt(x,z){
   return sum;
 }
 // these surfaces glow by district, and only the flashlight can light the black ones
-const beamU={torchPos:{value:new THREE.Vector3()},torchDir:{value:new THREE.Vector3(0,0,-1)},torchOn:{value:0}};
+const beamU={torchPos:{value:new THREE.Vector3()},torchDir:{value:new THREE.Vector3(0,0,-1)},torchOn:{value:0},headP:{value:new THREE.Vector3()},headD:{value:new THREE.Vector3(0,0,-1)},headL:{value:HEADL}};
 await tick(0.564);const brMat=(map,color=0xffffff)=>new THREE.ShaderMaterial({
   uniforms:Object.assign({map:{value:map},tint:{value:new THREE.Color(color)}},beamU),
   vertexShader:'attribute float shade;varying vec2 vUv;varying float vShade;varying vec3 wp;void main(){vUv=uv;vShade=shade;vec4 w=modelMatrix*vec4(position,1.0);wp=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
-  fragmentShader:'uniform sampler2D map;uniform vec3 tint,torchPos,torchDir;uniform float torchOn;varying vec2 vUv;varying float vShade;varying vec3 wp;void main(){vec3 d=wp-torchPos;float l=length(d);float spot=smoothstep(0.84,0.95,dot(d/max(l,0.001),torchDir))*max(0.0,1.0-l/20.0)*torchOn;gl_FragColor=vec4(texture2D(map,vUv).rgb*tint*(vShade+spot*1.2),1.0);}'
+  fragmentShader:'uniform sampler2D map;uniform vec3 tint,torchPos,torchDir,headP,headD;uniform float torchOn,headL[4];varying vec2 vUv;varying float vShade;varying vec3 wp;void main(){vec3 d=wp-torchPos;float l=length(d);float spot=smoothstep(0.84,0.95,dot(d/max(l,0.001),torchDir))*max(0.0,1.0-l/20.0)*torchOn;vec3 e=wp-headP;float m=length(e);spot+=smoothstep(headL[2],headL[3],dot(e/max(m,0.001),headD))*max(0.0,1.0-m/20.0)*headL[0]*0.55;gl_FragColor=vec4(texture2D(map,vUv).rgb*tint*(vShade+spot*1.2),1.0);}'
 });
 const wallA=brMat(paper),wallB=brMat(paper,0xc9c4ae),floorM=brMat(carpet,0xd8d4c4),ceilM=brMat(tileT,0xd0ccbc),lamp=solid(0xfffbe0),stem=solid(0x6f6840);
 // a box whose picture repeats instead of stretching
@@ -5771,7 +5888,7 @@ function modTick(){
 const isStaff=()=>OWNERS.includes(me.pid)||DEVS.includes(me.pid)||myHammers().length>0;
 const SN=31,SC=3,SH=2.4,SMID=15,RH=5,sOpen=new Uint8Array(SN*SN),sAt=(i,k)=>i>=0&&k>=0&&i<SN&&k<SN&&sOpen[k*SN+i]===1,sX=i=>XS+(i-SMID)*SC,sZ=k=>(k-SMID)*SC,sI=x=>Math.floor((x-XS)/SC+SMID+0.5),sK=z=>Math.floor(z/SC+SMID+0.5),sRoom=(i,k)=>Math.abs(i-SMID)<=2&&Math.abs(k-SMID)<=2;
 const SG=new THREE.Group();SG.visible=false;scene.add(SG);
-// each way in is hidden: an ordinary piece of wall that staff can run straight through and nobody else can.
+// each way in is a vent cover lying flat on a wall, taking up no room: staff can run straight through it and nobody else can.
 // (x,z) is the spot on the wall, (dx,dz) the way through it, (i,k) the square it leads to
 const SVENTS=[
   {name:'FOREST',colour:'#25b04a',hex:0x25b04a,x:-18,z:8,dx:0,dz:1,i:25,k:0},
@@ -5822,6 +5939,28 @@ const STAFF={was:false,hemi:null};
     const g=p.g,s_=g.createRadialGradient(435,345,40,435,345,520);s_.addColorStop(0,'#ffffff');s_.addColorStop(1,'#cfe6f5');g.fillStyle=s_;g.fillRect(0,0,870,690);g.textAlign='center';g.fillStyle=v.colour;g.font='bold 60px sans-serif';g.fillText('THIS WAY TO',435,270);g.font='bold 150px sans-serif';g.fillText(v.name,435,420,800);
   }
 }
+// ---- the vent covers: flat against the wall, painted to look deep, with a light that is green if you may go in ----
+function ventCover(ok){
+  const c=document.createElement('canvas');c.width=1200;c.height=960;const g=c.getContext('2d'),W=1200,H=960;let q=77;const r=()=>(q=(q*48271)%2147483647)/2147483647;
+  const steel_=(x,y,w,h,a,b,down=true)=>{const l=down?g.createLinearGradient(0,y,0,y+h):g.createLinearGradient(x,0,x+w,0);l.addColorStop(0,a);l.addColorStop(1,b);g.fillStyle=l;g.fillRect(x,y,w,h);};
+  steel_(0,0,W,H,'#c3cad1','#8b949d');for(let i=0;i<1500;i++){g.fillStyle=r()<0.5?'rgba(255,255,255,.07)':'rgba(40,48,58,.06)';g.fillRect(0,r()*H,W,1);}
+  g.strokeStyle='#eef2f5';g.lineWidth=8;g.beginPath();g.moveTo(4,H-4);g.lineTo(4,4);g.lineTo(W-4,4);g.stroke();g.strokeStyle='#4b535c';g.beginPath();g.moveTo(W-4,4);g.lineTo(W-4,H-4);g.lineTo(4,H-4);g.stroke();
+  // the opening, dark inside, with the frame's shadow falling into it
+  const x0=78,y0=150,w=W-156,h=H-228;g.fillStyle='#0a0d10';g.fillRect(x0,y0,w,h);
+  const n=13,p=h/n;for(let i=0;i<n;i++){const y=y0+i*p;steel_(x0,y+p*0.02,w,p*0.2,'#eef2f5','#b9c1c9');steel_(x0,y+p*0.22,w,p*0.36,'#a3acb5','#5d666f');steel_(x0,y+p*0.58,w,p*0.42,'#22282e','#050708');}
+  for(const x of [W*0.335,W*0.665]){steel_(x-13,y0,26,h,'#dfe5ea','#7c858e',false);g.fillStyle='rgba(0,0,0,.35)';g.fillRect(x+13,y0,9,h);}
+  const sh=g.createLinearGradient(0,y0,0,y0+70);sh.addColorStop(0,'rgba(0,0,0,.6)');sh.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=sh;g.fillRect(x0,y0,w,70);const sl=g.createLinearGradient(x0,0,x0+50,0);sl.addColorStop(0,'rgba(0,0,0,.5)');sl.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=sl;g.fillRect(x0,y0,50,h);
+  g.strokeStyle='#3e464e';g.lineWidth=8;g.strokeRect(x0,y0,w,h);g.strokeStyle='rgba(255,255,255,.7)';g.lineWidth=3;g.strokeRect(x0-7,y0-7,w+14,h+14);
+  for(const x of [40,W/2,W-40])for(const y of [40,H-40]){if(x===W/2&&y===40)continue;const l=g.createRadialGradient(x-6,y-6,2,x,y,20);l.addColorStop(0,'#ffffff');l.addColorStop(0.5,'#a5aeb7');l.addColorStop(1,'#4a525a');g.fillStyle=l;g.beginPath();g.arc(x,y,18,0,6.3);g.fill();g.strokeStyle='#2c3238';g.lineWidth=5;g.beginPath();g.moveTo(x-11,y-8);g.lineTo(x+11,y+8);g.stroke();}
+  g.fillStyle='#2b3138';g.textAlign='center';g.font='bold 76px sans-serif';g.fillText('MOD VENT',W/2-40,104);
+  g.shadowColor=ok?'#3dff78':'#ff3a2a';g.shadowBlur=34;g.fillStyle=ok?'#3dff78':'#ff4636';for(let i=0;i<2;i++){g.beginPath();g.arc(W/2+225,77,25,0,6.3);g.fill();}g.shadowBlur=0;
+  const t=new THREE.CanvasTexture(c);t.anisotropy=16;return t;
+}
+SVENTS.forEach((v,n)=>{
+  const m=n?new THREE.MeshBasicMaterial({color:n===2?0x9a9a9a:0xffffff,fog:false}):new THREE.MeshPhongMaterial({color:0x6c7074,specular:0x111111,shininess:20,emissive:0x0c0d0e});
+  m.polygonOffset=true;m.polygonOffsetFactor=-2;m.polygonOffsetUnits=-4;
+  const o=v.cover=new THREE.Mesh(new THREE.PlaneGeometry(2.5,2),m);o.position.set(v.x-v.dx*0.015,1.06,v.z-v.dz*0.015);o.rotation.y=Math.atan2(-v.dx,-v.dz);o.userData.soft=true;scene.add(o); // soft: nothing can bump into it
+});
 // ---- the moderators' room: white panelled walls, marble, red carpets and one painting so far ----
 {
   await tick(0.9543);const R_=Math.random,cv=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=16;return t;};
@@ -5894,6 +6033,8 @@ function staffTick(){
   const p=rig.position,o=renderer.xr.isPresenting?head:{x:0,z:0},ok=isStaff();let here=p.x>2900;
   const shift=(dx,dz)=>{p.x+=dx;p.z+=dz;drawn.x+=dx;drawn.z+=dz;eye.x+=dx;eye.z+=dz;for(const h of hands){for(const v of [h.anchor,h.rest])if(v){v.x+=dx;v.z+=dz;}h.mesh.position.x+=dx;h.mesh.position.z+=dz;}rig.updateMatrixWorld();};
   for(const v of SVENTS){
+    v.cover.visible=!here&&p.y>-1&&Math.abs(p.x-v.x)<110&&Math.abs(p.z-v.z)<110;
+    if(v.ok!==ok){v.ok=ok;if(v.cover.material.map)v.cover.material.map.dispose();v.cover.material.map=ventCover(ok);v.cover.material.needsUpdate=true;}
     if(!ok||dying>=0)continue;
     // how far through you are, and how far across, measured from the wall (outside) or from the glowing end (inside)
     const fx=here?v.sx:v.x,fz=here?v.sz:v.z,x=p.x+o.x-fx,z=p.z+o.z-fz,deep=x*v.dx+z*v.dz,across=Math.abs(x*v.dz)+Math.abs(z*v.dx);
@@ -5909,6 +6050,27 @@ function staffTick(){
   if(h){p.x=h[0]-o.x;p.z=h[1]-o.z;}else{p.x=XS-o.x;p.z=-o.z;}
   const roof=sRoom(sI(p.x+o.x),sK(p.z+o.z))?4:1.6;if(p.y>roof){p.y=roof;vel.y=Math.min(0,vel.y);}
   if(!ok)spawnAt(LEVELS[0]);
+}
+// ---- when the head light comes on ----
+const HEADLAMP={on:false,power:0};
+function darkHere(){
+  const p=rig.position,o=renderer.xr.isPresenting?head:{x:0,z:0},x=p.x+o.x,z=p.z+o.z;
+  switch(zoneOf(x,p.y,z)){
+    case 'vents':return VM.kill<0;
+    case 'dream':return D.dark;
+    case 'l188':return true;
+    case 'back':return shadeAt(x,z)<0.5;
+    case 'mall':return Math.abs(z)>17; // the stone pathways
+    case 'forest':return p.y>-1&&!inHut(p)&&x>-700; // the forest and the car park (the infection map has its own light)
+    default:return false; // the house, the shop, level 2 and the mod room have their own lights
+  }
+}
+function headTick(dt){
+  const on=darkHere();
+  if(on!==HEADLAMP.on){HEADLAMP.on=on;blip(on?1250:760,0.03,0.05);}
+  HEADLAMP.power+=((on?1:0)-HEADLAMP.power)*Math.min(1,dt*7);if(HEADLAMP.power<0.003)HEADLAMP.power=0;
+  HEADL[0]=HEADLAMP.power*(torch.visible&&torch.intensity>1?1.25:1.8);HEADL[1]=torch.distance;
+  beamU.headP.value.copy(eye);const m=(renderer.xr.isPresenting?renderer.xr.getCamera(camera):camera).matrixWorld;beamU.headD.value.set(0,0,-1).transformDirection(m);
 }
 // ---- INFECTION: a walled forest of branches and platforms behind the green portal in the shop ----
 const infG=new THREE.Group();scene.add(infG);await tick(0.914);infG.visible=false;
@@ -6135,6 +6297,7 @@ vr.onclick=async()=>{
     renderer.xr.setReferenceSpaceType('local-floor');
     s.addEventListener('end',()=>{if(fitSign)fitSign.m.visible=false;camera.position.set(0,1.6,0);rig.position.y=0;rig.rotation.y=0;body.position.y=0;drop=0;frames=0;vel.set(0,0,0);hands.forEach(h=>h.anchor=null);});
     await renderer.xr.setSession(s);
+    if(!voice&&me.mic!==false)setTimeout(askMic,2500);
     const layer=s.renderState.baseLayer;RATE.layer=layer&&layer.fixedFoveation!==undefined&&layer.fixedFoveation!==null?layer:null;RATE.blur(0.3);
   }catch(e){tell('VR did not start: '+e.name+' - '+e.message)}
 };
@@ -6197,7 +6360,7 @@ await tick(0.997);renderer.setAnimationLoop(()=>{
   netTick(dt);
   cullZones();sharpness();
   parkTick(dt,time);gameTick(dt);
-  lockerTick();levelTick(dt);tick188(dt,time);m4Tick(dt,time);dreamTick(dt,time);ventTick(dt,time);staffTick();modTick();sound3();mimicTick(dt);flickTick(dt,time);holdFit(dt);
+  lockerTick();levelTick(dt);tick188(dt,time);m4Tick(dt,time);dreamTick(dt,time);ventTick(dt,time);staffTick();headTick(dt);modTick();sound3();mimicTick(dt);flickTick(dt,time);holdFit(dt);
   me4.position.setFromMatrixPosition((renderer.xr.isPresenting?renderer.xr.getCamera(camera):camera).matrixWorld);
   if(renderer.xr.isPresenting){const e=renderer.xr.getCamera(camera).matrixWorld.elements;if(Math.hypot(e[0],e[2])>0.3)me4.rotation.y=Math.atan2(-e[2],e[0]);}
   else me4.rotation.y=yaw;
@@ -6215,9 +6378,9 @@ await tick(0.998);
 { // ask on this page, before VR opens: the app goes straight in, so this is the only moment the question can be answered
   let state='prompt';try{state=(await navigator.permissions.query({name:'microphone'})).state;}catch(e){}
   micOK=state==='granted';
-  if(state==='prompt'&&/Quest|Oculus/i.test(navigator.userAgent)&&navigator.mediaDevices){
+  if(state!=='granted'&&me.mic!==false&&/Quest|Oculus/i.test(navigator.userAgent)&&navigator.mediaDevices){
     vr.textContent='TAP ALLOW FOR THE MIC';tell('Tap Allow so your friends can hear you.');
-    await Promise.race([voiceStart(),new Promise(r=>setTimeout(r,20000))]);micOK=!!voice;tell('');
+    await Promise.race([voiceStart(),new Promise(r=>setTimeout(r,12000))]);micOK=!!voice;tell('');
   }
   if(!micOK)micBtn.hidden=false;
 }
