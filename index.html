@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Misty forest path</title>
+<title>Monkster</title>
 <meta name="claude:search" content="Monkster, a multiplayer VR horror game for Meta Quest. You are a gorilla who moves by swinging your arms through a dark misty forest with monsters, a cabin, a watchtower and hidden numbers. One Enter VR button starts it; it does not run on phones or computers.">
 <style>
 :root{color-scheme:dark;--bg:#071018;--fg:#cfe6ea}
@@ -69,12 +69,12 @@ moon.position.set(2,8,-20);scene.add(moon);
 
 await tick(0.007);let seed=7;
 const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-const pathX=z=>Math.sin(z*0.09)*1.6;
+const pathX=z=>Math.sin(z*0.045)*1.6,BACK=8,DEEP=-262,TOWZ=-206; // the huge wall, how far the forest goes, and where the watchtower stands
 // three trails that fork apart past the house
-await tick(0.008);const laneX=(z,s)=>{const t=Math.max(0,Math.min((-z-5)/25,1));return pathX(z)+s*14*t*t*(3-2*t);};
+await tick(0.008);const laneX=(z,s)=>{const t=Math.max(0,Math.min((-z-5)/50,1));return pathX(z)+s*14*t*t*(3-2*t);};
 const nearLane=(x,z)=>[-1,0,1].map(s=>laneX(z,s)).reduce((a,b)=>Math.abs(x-b)<Math.abs(x-a)?b:a);
 // extra trails: x1,z1,x2,z2,width
-const trails=[[0,5,0,58,3.5],[-12,8,0,5,2.5],[-12,8,-13,-6,2.5],[0,-22,30,-52,6],[0,-18,-30,-30,4],[-15,-55,-55,-95,2.5],[15,-45,45,-10,2],[-40,20,0,30,5],[0,30,40,55,2],[-14,-70,14,-80,7],[30,-52,20,-95,3]];
+const trails=[[0,-11,-14,-10,2.5],[-14,-10,-21,1,2.5],[-21,1,-27,0.5,2.5],[0,-44,30,-104,6],[0,-36,-30,-60,4],[-15,-110,-55,-190,2.5],[15,-90,45,-20,2],[-14,-140,14,-160,7],[30,-104,20,-190,3],[-55,-190,-14,-215,3],[20,-190,14,-235,3],[-14,-215,0,-206,3],[0,-180,0,-206,4]];
 function pathDist(x,z){
   let d=Math.abs(x-nearLane(x,z));
   for(const [a,b,c,e,w] of trails){
@@ -84,10 +84,10 @@ function pathDist(x,z){
   return d;
 }
 function terr(x,z){
-  if((Math.abs(x)<7.6&&z>-9.6&&z<7.6)||(Math.abs(x+27)<4.3&&Math.abs(z+6)<3.8)||Math.hypot(x,z-60)<6)return 0;
-  const pond=Math.hypot(x+24,z+42);
+  if((Math.abs(x)<7.6&&z>-9.6&&z<7.6)||(Math.abs(x+27)<4.3&&Math.abs(z+6)<3.8)||Math.hypot(x,z-TOWZ)<6||z>6)return 0;
+  const pond=Math.hypot(x+24,z+84);
   if(pond<10)return -0.7*(1-pond*pond/100);
-  const hill=Math.hypot(x-32,z+28),h=hill<16?6*(1+Math.cos(Math.PI*hill/16))/2:0;
+  const hill=Math.hypot(x-32,z+56),h=hill<16?6*(1+Math.cos(Math.PI*hill/16))/2:0;
   return h+Math.max(0,Math.min((pathDist(x,z)-1.3)*0.12,0.5));
 }
 
@@ -99,16 +99,21 @@ function speckle(base,dots){
 }
 
 await tick(0.010);const groundGeo=new THREE.PlaneGeometry(160,280,160,280);
-groundGeo.rotateX(-Math.PI/2);groundGeo.translate(0,0,-35);
+groundGeo.rotateX(-Math.PI/2);groundGeo.translate(0,0,-132);
 await tick(0.011);const p=groundGeo.attributes.position,cols=[];
 for(let i=0;i<p.count;i++){
   await tick(0.012);const x=p.getX(i),z=p.getZ(i),d=pathDist(x,z);
-  p.setY(i,terr(x,z)+(d>1.3&&!(Math.abs(x)<7.7&&z>-9.7&&z<7.7)?rnd()*0.08*(Math.abs(x+27)<4.6&&Math.abs(z+6)<4.1?0:1):0));
+  p.setY(i,z>5.5&&Math.abs(x)<3?-0.12:terr(x,z)+(d>1.3&&!(Math.abs(x)<7.7&&z>-9.7&&z<7.7)?rnd()*0.08*(Math.abs(x+27)<4.6&&Math.abs(z+6)<4.1?0:1):0));
   const c=new THREE.Color(d<1.1+rnd()*0.4?0x8a9a98:0x2c4234);
   cols.push(c.r,c.g,c.b);
 }
 groundGeo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
 await tick(0.013);groundGeo.computeVertexNormals();
+{ // the way down to level 2: a gap in the ground inside the bunker hut, covered by a trapdoor
+  const I=[...groundGeo.index.array],out=[];
+  for(let i=0;i<I.length;i+=3){const x=(p.getX(I[i])+p.getX(I[i+1])+p.getX(I[i+2]))/3,z=(p.getZ(I[i])+p.getZ(I[i+1])+p.getZ(I[i+2]))/3;if(!(x>-31&&x<-28&&z>-9&&z<-4))out.push(I[i],I[i+1],I[i+2]);}
+  groundGeo.setIndex(out);
+}
 const soil=speckle('#777',['#999','#555','#bbb','#444']);soil.repeat.set(47,73);
 await tick(0.014);scene.add(new THREE.Mesh(groundGeo,new THREE.MeshPhongMaterial({map:soil,vertexColors:true,specular:0,shininess:1})));
 
@@ -154,23 +159,23 @@ const bark=(()=>{
   const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t;
 })();bark.repeat.set(3,5);
 await tick(0.015);const spots=[],rocks=[],solids=[];
-const N=700,trees=new THREE.InstancedMesh(trunkGeo,new THREE.MeshPhongMaterial({map:bark,bumpMap:bark,bumpScale:0.22,specular:0,shininess:1}),N);
+const N=740,trees=new THREE.InstancedMesh(trunkGeo,new THREE.MeshPhongMaterial({map:bark,bumpMap:bark,bumpScale:0.22,specular:0,shininess:1}),N);
 const o=new THREE.Object3D();
 await tick(0.016);for(let i=0;i<N;i++){
-  await tick(0.017);const z=95-rnd()*260,side=i%2?1:-1;
-  const off=i<80?3.3+rnd()*1.8:6+rnd()*54;
-  const zz=i<80?36-Math.floor(i/2)*4.8+rnd()*2:z;
+  await tick(0.017);const z=5-rnd()*266,side=i%2?1:-1;
+  const off=i<108?3.3+rnd()*1.8:6+rnd()*58;
+  const zz=i<108?3-Math.floor(i/2)*4.8+rnd()*2:z;
   o.position.set(pathX(zz)+side*off,-0.1,zz);
   if(Math.abs(o.position.x)<9.5&&zz>-12&&zz<9.5)o.position.x=(o.position.x<0?-1:1)*(9.5+rnd());
   for(let k=0;k<4&&pathDist(o.position.x,zz)<2.6;k++)o.position.x+=(o.position.x<0?-1:1)*(2.5+rnd()*2);
-  if(Math.hypot(o.position.x,zz-60)<8||Math.hypot(o.position.x+27,zz+6)<7||Math.hypot(o.position.x+24,zz+42)<11||Math.hypot(o.position.x-24,zz+68)<8)o.position.x+=50;
+  if(Math.hypot(o.position.x,zz-TOWZ)<12||(Math.abs(o.position.x)<5&&zz<TOWZ+26&&zz>TOWZ)||Math.hypot(o.position.x+27,zz+6)<7||Math.hypot(o.position.x+24,zz+84)<11||Math.hypot(o.position.x-24,zz+140)<8)o.position.x+=50;
   o.position.y=terr(o.position.x,zz)-0.1;
   o.rotation.set((rnd()-0.5)*0.08,rnd()*6.3,(rnd()-0.5)*0.12);
-  const s=0.35+rnd()*0.45;o.scale.set(s,0.8+rnd()*0.5,s);
+  const s=0.42+rnd()*0.5;o.scale.set(s,1.35+rnd()*0.8,s); // tall: 24 to 39 metres
   o.updateMatrix();trees.setMatrixAt(i,o.matrix);
   spots.push([o.position.x,zz,18*o.scale.y,s]);
 }
-chunk(trees,26,nearGeo);
+chunk(trees,44,nearGeo);
 
 function art(draw){
   const c=document.createElement('canvas');c.width=c.height=512;
@@ -215,15 +220,15 @@ const foliage=new THREE.MeshLambertMaterial({map:leaf,alphaTest:0.5,side:THREE.D
 const shades=[0xffffff,0xd6f0cc,0xbfdccd,0xeef2b8,0xa8c4a8,0xcfe8ff].map(c=>new THREE.Color(c));
 await tick(0.019);scatter(spray,foliage,5000,i=>{
   const [x,z]=spots[i%N];
-  o.position.set(x+(rnd()-0.5)*5,4+rnd()*rnd()*8,z+(rnd()-0.5)*5);
+  o.position.set(x+(rnd()-0.5)*5,5+rnd()*rnd()*15,z+(rnd()-0.5)*5);
   o.rotation.set((rnd()-0.5)*1.6,rnd()*6.3,(rnd()-0.5));
   o.scale.setScalar(1+rnd()*1.6);
 });
 scatter(spray,foliage,N*7,i=>{
   const [x,z,h]=spots[i%N];
-  o.position.set(x+(rnd()-0.5)*5,h-rnd()*5,z+(rnd()-0.5)*5);
+  o.position.set(x+(rnd()-0.5)*6,h-rnd()*9,z+(rnd()-0.5)*6);
   o.rotation.set(-1.57+(rnd()-0.5)*1.8,0,rnd()*6.3);
-  o.scale.setScalar(2.5+rnd()*3);
+  o.scale.setScalar(3+rnd()*3.6);
 });
 const limb=new THREE.CylinderGeometry(0.02,0.13,1,5);await tick(0.020);limb.translate(0,0.5,0);
 scatter(limb,new THREE.MeshLambertMaterial({color:0x141c19}),1100,i=>{
@@ -248,12 +253,12 @@ await tick(0.021);const fern=art(g=>{
   }
 });
 const blade=new THREE.PlaneGeometry(1,1);blade.translate(0,0.5,0);
-await tick(0.022);const beside=(min,spread)=>{const z=30-rnd()*130;if(z>-11&&z<9)min=Math.max(min,9.5);let x=pathX(z)+(rnd()<0.5?-1:1)*(min+rnd()*spread);if(pathDist(x,z)<1.5)x=nearLane(x,z)+(rnd()<0.5?-2:2);if(z>-11&&z<9&&Math.abs(x)<9)x=(x<0?-1:1)*(9+rnd()*2);return [x,z]};
-scatter(blade,cut(fern),900,()=>{
+await tick(0.022);const beside=(min,spread)=>{const z=5-rnd()*262;if(z>-11&&z<9)min=Math.max(min,9.5);let x=pathX(z)+(rnd()<0.5?-1:1)*(min+rnd()*spread);if(pathDist(x,z)<1.5)x=nearLane(x,z)+(rnd()<0.5?-2:2);if(z>-11&&z<9&&Math.abs(x)<9)x=(x<0?-1:1)*(9+rnd()*2);return [x,z]};
+scatter(blade,cut(fern),1700,()=>{
   const [x,z]=beside(1.5,8);o.position.set(x,terr(x,z),z);
   o.rotation.y=rnd()*6.3;o.scale.setScalar(0.4+rnd()*0.8);
 });
-scatter(new THREE.DodecahedronGeometry(0.4),new THREE.MeshLambertMaterial({color:0x33413f}),110,()=>{
+scatter(new THREE.DodecahedronGeometry(0.4),new THREE.MeshLambertMaterial({color:0x33413f}),210,()=>{
   const [x,z]=beside(1.6,7);o.position.set(x,terr(x,z)+0.1,z);rocks.push([x,z,terr(x,z)+0.5,0.4*0.7]);
   o.rotation.set(rnd()*3,rnd()*3,0);o.scale.set(0.3+rnd(),0.3+rnd()*0.6,0.3+rnd());
 });
@@ -271,8 +276,8 @@ light.scale.set(30,44,1);await tick(0.023);scene.add(light);
 
 const mistMat=new THREE.SpriteMaterial({map:glow('150,200,210'),opacity:0.035,depthWrite:false});
 const mist=[];
-await tick(0.024);for(let i=0;i<60;i++){
-  await tick(0.025);const m=new THREE.Sprite(mistMat),z=4-rnd()*70;
+await tick(0.024);for(let i=0;i<110;i++){
+  await tick(0.025);const m=new THREE.Sprite(mistMat),z=2-rnd()*200;
   m.position.set(pathX(z)+(rnd()-0.5)*10,0.3+rnd()*0.8,z);
   m.scale.set(7,2,1);m.userData.x=m.position.x;scene.add(m);mist.push(m);
 }
@@ -409,7 +414,7 @@ function crawler(){
   }
   return g;
 }
-const monsters=[[demon,-24,0],[crawler,-60,-14]].map(([make,z,off])=>{
+const monsters=[[demon,-48,0],[crawler,-130,-14]].map(([make,z,off])=>{
   const g=make();rigLimbs(g);const x=pathX(z)+off;g.position.set(x,groundY0(x,z),z);scene.add(g);return g;
 });
 // every trail in the forest as one web of stepping points, so the monsters can tour the whole map
@@ -417,7 +422,7 @@ const webPts=[],webNext=[];
 await tick(0.037);{
   await tick(0.038);const keepOut=(x,z)=>(Math.abs(x)<8.5&&z>-10.5&&z<9)||(Math.abs(x+27)<6&&Math.abs(z+6)<5.5); // the house and the bunker hut
   await tick(0.039);const lines=[];
-  await tick(0.040);for(const s of [-1,0,1])for(let z=-8;z>-90;z-=3)lines.push([laneX(z,s),z,laneX(Math.max(-90,z-3),s),Math.max(-90,z-3)]);
+  await tick(0.040);for(const s of [-1,0,1])for(let z=-12;z>-190;z-=3)lines.push([laneX(z,s),z,laneX(Math.max(-190,z-3),s),Math.max(-190,z-3)]);
   await tick(0.041);for(const [a,b,c,d] of trails)lines.push([a,b,c,d]);
   await tick(0.042);const add=(x,z)=>{let k=webPts.findIndex(q=>Math.hypot(q.x-x,q.z-z)<1.5);if(k<0){k=webPts.length;webPts.push({x,z});webNext.push(new Set());}return k;};
   await tick(0.043);const link=(a,b)=>{if(a!==b){webNext[a].add(b);webNext[b].add(a);}};
@@ -464,7 +469,7 @@ const homes=monsters.map(m=>m.position.clone());
 await tick(0.054);const faceY=[2.0,1.0,2.0,1.0],speed=[2.3,2.8,2.3,2.8];
 const hunting=monsters.map(()=>false),roared=monsters.map(()=>false);
 monsters.forEach(m=>{m.userData.at=m.position.clone();m.userData.yaw=0;});
-await tick(0.055);const safeSpot=(x,y,z)=>inside({x,y,z})||y<-0.5||y>6.4||(Math.abs(x+27)<4&&Math.abs(z+6)<3.5)||x>150||x<-300;
+await tick(0.055);const safeSpot=(x,y,z)=>inside({x,y,z})||y<-0.5||y>6.4||z>6.3||(Math.abs(x+27)<4&&Math.abs(z+6)<3.5)||x>150||x<-300;
 function think(m,i,cand,dt){ // where one forest monster goes next
   const u=m.userData,at=u.at;
   const far=c=>Math.hypot(c.x-at.x,c.z-at.z);
@@ -618,6 +623,40 @@ const woodMap=grain();
 const wood=new THREE.MeshPhongMaterial({map:woodMap,bumpMap:woodMap,bumpScale:0.015,specular:0x3a2410,shininess:28});
 function box(w,h,d,x,y,z,mat){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d,Math.ceil(w*3),Math.ceil(h*3),Math.ceil(d*3)),mat);m.position.set(x,y,z);scene.add(m);solidMeshes.push(m);return m;}
 const solidMeshes=[];
+// ---- old stone blocks, painted once and used for the pathways, the huge wall and the stairway ----
+const stoneArt=(()=>{
+  const S=1024,c=document.createElement('canvas');c.width=c.height=S;const g=c.getContext('2d'),r=Math.random;
+  g.fillStyle='#2b2a28';g.fillRect(0,0,S,S);
+  const rows=8,H=S/rows;
+  for(let j=0;j<rows;j++){
+    let x=(j%2)*-70;const list=[];while(x<S-60){const w=120+r()*110;list.push([x,Math.min(w,S-x+0)]);x+=w;}
+    if(j%2)list.push([S-70,140]);
+    for(const [bx,bw] of list)for(const dx of [0,-S]){ // each block: its own grey, a lit top edge, a dark lower edge
+      const x0=bx+dx+5,y0=j*H+5,w=bw-10,h=H-10,v=104+r()*44,warm=r()*12;if(x0>S||x0+w<0)continue;
+      g.fillStyle='rgb('+(v+warm|0)+','+(v+warm*0.6|0)+','+(v-4|0)+')';g.beginPath();g.moveTo(x0+9,y0);g.lineTo(x0+w-7,y0+2);g.quadraticCurveTo(x0+w,y0+3,x0+w,y0+12);g.lineTo(x0+w-2,y0+h-9);g.quadraticCurveTo(x0+w-3,y0+h,x0+w-12,y0+h);g.lineTo(x0+8,y0+h-1);g.quadraticCurveTo(x0,y0+h-2,x0,y0+h-11);g.lineTo(x0+1,y0+9);g.quadraticCurveTo(x0+2,y0,x0+9,y0);g.closePath();
+      g.save();g.fill();g.clip();
+      const q=g.createLinearGradient(0,y0,0,y0+h);q.addColorStop(0,'rgba(255,250,235,.30)');q.addColorStop(0.14,'rgba(255,250,235,.05)');q.addColorStop(0.8,'rgba(0,0,0,.06)');q.addColorStop(1,'rgba(0,0,0,.5)');g.fillStyle=q;g.fillRect(x0,y0,w,h);
+      for(let i=0;i<w*2.2;i++){const a=r()*0.22;g.fillStyle=r()<0.5?'rgba(20,18,16,'+a+')':'rgba(235,228,212,'+a+')';const z=1+r()*r()*5;g.fillRect(x0+r()*w,y0+r()*h,z,z);}
+      if(r()<0.4){g.strokeStyle='rgba(15,13,12,.65)';g.lineWidth=1.6;let a=x0+r()*w,b=y0;g.beginPath();g.moveTo(a,b);while(b<y0+h){a+=(r()-0.5)*18;b+=8+r()*12;g.lineTo(a,b);}g.stroke();}
+      g.restore();
+    }
+  }
+  for(let i=0;i<46;i++){const x=r()*S,y=(Math.floor(r()*rows)+1)*H-4,w=20+r()*70;for(let k=0;k<60;k++){g.fillStyle=['rgba(70,96,46,.5)','rgba(96,120,58,.45)','rgba(48,70,36,.55)'][k%3];g.fillRect((x+(r()-0.5)*w+S)%S,y+(r()-0.65)*22,2+r()*5,2+r()*6);}} // moss in the joints
+  return c;
+})();
+function stoneTex(size){const t=new THREE.CanvasTexture(stoneArt);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=16;t.repeat.set(1/size,1/size);return t;}
+// ---- rough cave rock: soft grey-blue blotches with small square flecks, painted so it tiles ----
+const rockArt=(()=>{
+  const S=1024,c=document.createElement('canvas');c.width=c.height=S;const g=c.getContext('2d'),r=Math.random;
+  g.fillStyle='#8b8b95';g.fillRect(0,0,S,S);
+  const wrap=(x,y,w,h,f)=>{for(const dx of [0,-S])for(const dy of [0,-S])if(x+dx+w>0&&y+dy+h>0)f(x+dx,y+dy);};
+  for(let i=0;i<150;i++){const w=90+r()*260,x=r()*S,y=r()*S,k=r()<0.5?'34,34,44':'186,188,202',a=0.05+r()*0.11;wrap(x,y,w,w,(X,Y)=>{const q=g.createRadialGradient(X+w/2,Y+w/2,0,X+w/2,Y+w/2,w/2);q.addColorStop(0,'rgba('+k+','+a+')');q.addColorStop(1,'rgba('+k+',0)');g.fillStyle=q;g.fillRect(X,Y,w,w);});}
+  for(let i=0;i<5200;i++){const z=6+Math.floor(r()*r()*7)*7,x=Math.floor(r()*S/7)*7,y=Math.floor(r()*S/7)*7,v=r();g.fillStyle=v<0.45?'rgba(40,40,52,'+(0.05+r()*0.16)+')':v<0.9?'rgba(196,198,212,'+(0.04+r()*0.12)+')':'rgba(92,84,78,.16)';wrap(x,y,z,z,(X,Y)=>g.fillRect(X,Y,z,z*(0.6+(i%3)*0.3)));}
+  for(let i=0;i<26;i++){let x=r()*S,y=r()*S,a=r()*6.3;g.strokeStyle='rgba(30,30,40,'+(0.1+r()*0.16)+')';g.lineWidth=2+r()*5;for(let k=0;k<4;k++){a+=(r()-0.5)*0.9;const X=x+Math.cos(a)*24,Y=y+Math.sin(a)*24;for(const dx of [0,S,-S])for(const dy of [0,S,-S]){g.beginPath();g.moveTo(x+dx,y+dy);g.lineTo(X+dx,Y+dy);g.stroke();}x=X;y=Y;}}
+  for(let i=0;i<9000;i++){g.fillStyle=r()<0.5?'rgba(20,20,28,.13)':'rgba(225,228,240,.1)';const z=1+r()*3;g.fillRect(r()*S,r()*S,z,z);}
+  return c;
+})();
+function rockTex(){const t=new THREE.CanvasTexture(rockArt);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=16;return t;}
 // log cabin shell
 const cap=lam({color:0xe0b06a}),white=lam({color:0xe8e4da}),dim=lam({color:0x23262a}),frame=lam({color:0x8a6a2e});
 await tick(0.065);const glass=new THREE.MeshBasicMaterial({color:0xffd58a,transparent:true,opacity:0.25,depthWrite:false,side:THREE.DoubleSide});
@@ -652,7 +691,7 @@ const OUT=2.83,RISE=2.98;
 await tick(0.067);const BIG=1.8,bigger=(list,x,y,z)=>list.forEach(c=>{c.position.set(x+(c.position.x-x)*BIG,y+(c.position.y-y)*BIG,z+(c.position.z-z)*BIG);c.scale.multiplyScalar(BIG);});
 const shellStart=scene.children.length;
 wall(true,-3,[[-1.6,0.9,-1,2.45],[1.25,2.65,0.9,2.2],[-0.8,0.8,3.5,4.4]]);
-await tick(0.068);wall(true,3,[[-1,1,3.5,4.4]]);
+await tick(0.068);wall(true,3,[[-1,1,3.5,4.4],[-0.75,0.75,-1,1.6]]); // the lower gap leads to the stone pathway
 wall(false,-3,[[-1.4,1.4,3.5,4.4]]);
 wall(false,3,[]);
 await tick(0.069);for(const x of [-3,3]){
@@ -733,6 +772,15 @@ for(const [x,y,z,power] of [[0,5.3,-1,0.9],[0,9.3,1.2,0.95],[0,5.4,-7.6,0.6]]){
 }
 // infection arena: its centre, and every top you can stand on [x0,x1,z0,z1,height]
 const IX=-900,PLATS=[];
+const ST={open:false,x0:-30.9,x1:-28.15,x2:-27.95,x3:-25.5,top:-4,turn:-23,end:-25.6,foot:-8}; // the stairway to level 2: down one flight, round the landing, down the other
+function stairY(x,z){if(z<=ST.turn)return -10;if(x<-28.05)return z>=ST.top?0:-(ST.top-z)/19*10;return z>=ST.foot?-20:-10-(z-ST.turn)/15*10;}
+const PATHS=[]; // the stone pathways between maps, one copy at each end
+function holdIn(rects,x,z){let best=null;for(const r of rects){const cx=Math.max(r[0],Math.min(r[1],x)),cz=Math.max(r[2],Math.min(r[3],z)),d=Math.hypot(cx-x,cz-z);if(!best||d<best.d)best={x:cx,z:cz,d,r};if(!d)break;}return best;}
+const grid4={n:-1,m:new Map()}; // the arena's platforms, sorted into squares
+function platsNear(x,z){
+  if(grid4.n!==PLATS.length){grid4.n=PLATS.length;grid4.m.clear();for(const q of PLATS)for(let i=Math.floor((q[0]-0.1)/4);i<=Math.floor((q[1]+0.1)/4);i++)for(let k=Math.floor((q[2]-0.1)/4);k<=Math.floor((q[3]+0.1)/4);k++){const key=i*1000+k;if(!grid4.m.has(key))grid4.m.set(key,[]);grid4.m.get(key).push(q);}}
+  return grid4.m.get(Math.floor(x/4)*1000+Math.floor(z/4))||[];
+}
 await tick(0.108);const X188=900,F188=[]; // level 188: its centre, and its floors and stairs
 const XD=1500,FD=[]; // the dreamcore village
 // its hills: [x from the middle, z, how wide, how tall]
@@ -740,7 +788,7 @@ const HILLS=[[85,-222,32,8],[45,-238,24,4.5],[-92,-226,28,5.5],[-100,-48,24,4],[
 function hillY(x,z){let h=0;for(const [a,b,r,H] of HILLS){const d=Math.hypot(x-XD-a,z-b);if(d<r)h=Math.max(h,H*(Math.cos(Math.PI*d/r)+1)/2);}return h;}
 const STEPS=[]; // things to climb on in the shop
 function floorAt(x,z,y){
-  if(x<-700){let h=0;for(const [x0,x1,z0,z1,top] of PLATS)if(top>h&&top<=y+0.45&&x>x0-0.08&&x<x1+0.08&&z>z0-0.08&&z<z1+0.08)h=top;return h;}
+  if(x<-700){let h=0;for(const [x0,x1,z0,z1,top] of platsNear(x,z))if(top>h&&top<=y+0.45&&x>x0-0.08&&x<x1+0.08&&z>z0-0.08&&z<z1+0.08)h=top;return h;}
   if(x>1200){let h=hillY(x,z);if(y>WT.deck-1.3&&Math.hypot(x-WT.x,z-WT.z)<5.7)return WT.deck;for(const [x0,x1,z0,z1,top] of FD)if(top>h&&top<=y+0.45&&x>=x0&&x<=x1&&z>=z0&&z<=z1)h=top;return h;}
   if(x>700){let h=0;for(const [x0,x1,z0,z1,top] of F188)if(top>h&&top<=y+0.45&&x>x0-0.06&&x<x1+0.06&&z>z0-0.06&&z<z1+0.06)h=top;return h;}
   if(x>150){let h=0;if(x<300)for(const [x0,x1,z0,z1,top] of STEPS)if(top>h&&top<=y+0.45&&x>x0-0.06&&x<x1+0.06&&z>z0-0.06&&z<z1+0.06)h=top;return h;}
@@ -750,11 +798,13 @@ function floorAt(x,z,y){
     if(lx>=38&&lx<=46&&z>=-20&&z<=20){const h=(z+20)/40*5;if(h-y<0.7)return h;return 0;}
     return y>4.3?5:0;
   }
+  if(ST.open&&y<-0.3&&z<(y<-10?-7.7:-2)&&z>-32&&Math.abs(x+28)<7)return stairY(Math.max(ST.x0,Math.min(ST.x3,x)),z);
   if(y<-10)return -20;
-  const tr=Math.hypot(x,z-60);
+  if(ST.open&&x>-30.95&&x<-28.1&&z>-9&&z<-4)return stairY(x,z);
+  const tr=Math.hypot(x,z-TOWZ);
   if(tr<4){
     if(y>9.4&&tr>=2.4)return 10;
-    const a=(Math.atan2(z-60,x)+Math.PI*2)%(Math.PI*2);
+    const a=(Math.atan2(z-TOWZ,x)+Math.PI*2)%(Math.PI*2);
     if(tr>0.5&&tr<2.6)for(let k=2;k>=0;k--){const h=(a/(Math.PI*2)+k)*10/3;if(h<=y+0.6&&h>=y-0.8)return h;}
   }
   if(Math.abs(x)<5.7&&Math.abs(z)<5.9){
@@ -873,12 +923,12 @@ function safePress(t){
     else if(n===2)MOD2.step='why';
   }else if(WHY[n-1]){MOD2.step='pick';report(MOD2.who,WHY[n-1]);}
 }
-await tick(0.156);const TABS=['ROOM','PUBLIC','REPORT','NAME','COLOUR','MIC','TURN','PUNCH','ONLINE','MY ID'];
+await tick(0.156);const TABS=['ROOM','PUBLIC','REPORT','NAME','COLOUR','MIC','TURN','PUNCH','FPS','ONLINE','MY ID'];
 let tab=0,nameNote='';
 function show(){
   const g=screen.g;g.fillStyle='#1f5c3d';g.fillRect(0,0,640,370);g.textAlign='left';g.fillStyle='#f4fff6';
   g.font='bold 24px monospace';
-  TABS.forEach((t,i)=>g.fillText(t+(i===tab?' <-':''),18,36+i*33));
+  TABS.forEach((t,i)=>g.fillText(t+(i===tab?' <-':''),18,34+i*31));
   g.fillRect(150,16,3,338);
   const name=TABS[tab],text={
     ROOM:['PRESS ENTER TO JOIN OR','CREATE A ROOM WITH THE CODE','','CURRENT ROOM:',(netStatus||'NOT IN A ROOM').toUpperCase(),'PLAYERS IN ROOM: '+shownPlayers+'/10','','ROOM TO JOIN: '+typed+'_'],
@@ -888,6 +938,7 @@ function show(){
     MIC:['PRESS ENTER TO TURN THE','MIC ON OR OFF','','MIC: '+voiceState,'HEARING: '+shownVoices],
     TURN:['SNAP TURN: '+(me.snap?'ON':'OFF'),'','PRESS ENTER TO CHANGE','','FLICK THE RIGHT STICK','TO TURN'],
     PUNCH:['PUNCH MOD: '+(me.punch?'ON':'OFF'),'','PRESS ENTER TO CHANGE','','FRIENDS CAN HIT YOU WHEN','YOU ARE BOTH OFF THE','GROUND'],
+    FPS:['ENABLE FPS: '+(me.fps?'ON':'OFF'),'','PRESS ENTER TO CHANGE','','SHOWS YOUR FPS ON YOUR','RIGHT ARM, BY THE TORCH'],
     ONLINE:['PLAYING MONKSTER NOW:',String(totalPlayers||'...'),'','IN YOUR ROOM:',me.name+' (YOU)',...(TABS[tab]==='ONLINE'?[...friends.values()].filter(f=>!isBlocked(f.uid)).map(f=>f.name).slice(0,4):[])],
     'MY ID':['YOUR PLAYER ID:','',me.pid,'','SEND THIS TO GET','SPECIAL COSMETICS']
   }[name]||safeText();
@@ -898,7 +949,8 @@ function show(){
 }
 // no rude codes (numbers that stand in for letters count too)
 function rude(code){
-  const raw=String(code).toUpperCase(),t=raw.replace(/[013457 8]/g,c=>({'0':'O','1':'I','3':'E','4':'A','5':'S','7':'T','8':'B'}[c]||c)),once=t.replace(/(.)\1+/g,'$1');
+  const raw=String(code).toUpperCase();if(/^[0-9]*$/.test(raw))return false; // a code made only of numbers is always fine
+  const t=raw.replace(/[013457 8]/g,c=>({'0':'O','1':'I','3':'E','4':'A','5':'S','7':'T','8':'B'}[c]||c)),once=t.replace(/(.)\1+/g,'$1');
   return /FUCK|SHIT|CUNT|BITCH|WANK|FUK|PHUCK/.test(once)||/NIGG|NIGA|FAGG|DICK|COCK|PUSSY|PENIS|VAGIN|PORN|TWAT|SLUT|WHORE|BASTARD|PRICK|BOLLOCK|ASSHOLE|ARSEHOLE|NAZI|HITLER|KKK|RETARD|SPASTIC|CHINK|DILDO|TITS|BOOB|NUDE|RAPIS|SEXY|JIZZ/.test(t)||/^(ASS|ARSE|SEX|CUM|TIT|FAG|ANAL|RAPE|PAKI|KYS|NIG|HOE)S?$/.test(t);
 }
 function press(t){
@@ -912,7 +964,7 @@ function press(t){
   else if(t==='ENTER'){
     if(name==='ROOM'){
       if(rude(typed)){typed='';status('That code is not allowed');}
-      else{if(typed)me.code=typed;typed='';if(me.code){JOIN.fails=0;join(me.code);}}
+      else{if(typed)me.code=typed;typed='';if(me.code){join(me.code);}}
     }else if(name==='NAME'){
       if(rude(typed))nameNote='THAT NAME IS NOT ALLOWED';else if(typed){me.name=typed;nameNote='';setTimeout(()=>drawPlate(myBody));}
       typed='';}
@@ -920,7 +972,8 @@ function press(t){
     else if(name==='MIC')return voiceToggle();
     else if(name==='TURN')me.snap=!me.snap;
     else if(name==='PUNCH')me.punch=!me.punch;
-  }else if(name==='PUBLIC'){if(+t>=1&&+t<=4){me.code='PUBLIC'+t;JOIN.fails=0;join(me.code);}}
+    else if(name==='FPS')me.fps=!me.fps;
+  }else if(name==='PUBLIC'){if(+t>=1&&+t<=4){me.code='PUBLIC'+t;join(me.code);}}
   else if(name==='COLOUR'){if(+t>=1&&+t<=colours.length)me.colour=+t-1;}
   else if((name==='ROOM'&&typed.length<9)||(name==='NAME'&&typed.length<12))typed+=t;
   try{localStorage.setItem('forest-me',JSON.stringify(me))}catch(e){}
@@ -998,7 +1051,7 @@ function touch(pt){
   if(Math.abs(key.x)<0.85&&Math.abs(key.y)<0.45&&key.z<0.25&&key.z>-0.15)return null;
   const floor=floorAt(pt.x,pt.z,rig.position.y)+R;
   if(pt.y<=floor+0.01)return new THREE.Vector3(pt.x,floor,pt.z);
-  for(const b of solids){
+  for(const b of solidsNear(pt.x,pt.z)){
     if(pt.x<b.min.x-R||pt.x>b.max.x+R||pt.y<b.min.y-R||pt.y>b.max.y+R||pt.z<b.min.z-R||pt.z>b.max.z+R)continue;
     if(b.walk&&rig.position.y>0.3&&rig.position.y>b.max.y-1.6){if(pt.y<b.max.y-0.35)continue;return new THREE.Vector3(pt.x,b.max.y+R,pt.z);}
     let best=null;
@@ -1012,7 +1065,7 @@ function touch(pt){
   }
   if(pool.length){const stop=handStop(pt);if(stop&&stop.distanceToSquared(pt)>1e-6)return stop;}
   for(const [x,z,h,s] of spots){
-    if(pt.y<-5)break;
+    if(pt.y<-5||pt.x>150||pt.x<-300)break;
     const dx=pt.x-x,dz=pt.z-z,min=s*0.95+R;
     if(Math.abs(dx)>min+0.01||Math.abs(dz)>min+0.01||pt.y>h)continue;
     const d=Math.hypot(dx,dz);
@@ -1096,7 +1149,7 @@ function swing(dt){
   }
   const floor=floorAt(rig.position.x,rig.position.z,rig.position.y);
   if(rig.position.y<=floor){rig.position.y=floor;vel.y=Math.max(0,vel.y);if(!n){vel.x*=0.9;vel.z*=0.9;}}
-  rig.position.z=Math.max(rig.position.x>1200?-280:-130,Math.min(150,rig.position.z));
+  rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(150,rig.position.z));
   free=n?0:free+dt;
   if(!n&&!still&&vel.y<1.5&&rig.position.y-floor<0.35){ // lifting your arms stops you: no sliding
     const raised=hands.every(h=>h.local.y>head.y-0.3);
@@ -1111,11 +1164,31 @@ function swing(dt){
     h.grip.getWorldQuaternion(h.mesh.quaternion);
   }
 }
+// the level 1 notice: an open book on a small table under the front window
+{
+  const X=3.9,Z=-5.12,H=0.36,cover=lam({color:0x5a1418,emissive:0x1a0305}),paper=lam({color:0xe9dcb8,emissive:0x2a2414});
+  box(1.25,0.06,0.62,X,H,Z,wood);for(const a of [-0.55,0.55])for(const b of [-0.24,0.24])box(0.07,H-0.03,0.07,X+a,(H-0.03)/2,Z+b,wood);
+  const book1=new THREE.Group();book1.position.set(X,H+0.17,Z);book1.rotation.x=-0.95;scene.add(book1);
+  const add=(w,h,d,x,y,z,m)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);book1.add(o);return o;};
+  add(0.86,0.5,0.02,0,0,-0.02,cover);
+  for(const e of [-1,1]){
+    const leaf=new THREE.Group();leaf.rotation.y=-e*0.1;book1.add(leaf);
+    const block=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.46,0.035),paper);block.position.set(e*0.205,0,0.012);leaf.add(block);
+    const n=panel(0.4,0.46,600,690),g=n.g;scene.remove(n.m);n.m.position.set(e*0.205,0,0.031);leaf.add(n.m);
+    g.fillStyle='#efe3c0';g.fillRect(0,0,600,690);const q=g.createLinearGradient(e<0?600:0,0,e<0?470:130,0);q.addColorStop(0,'rgba(70,45,20,.45)');q.addColorStop(1,'rgba(70,45,20,0)');g.fillStyle=q;g.fillRect(0,0,600,690);
+    g.textAlign='center';g.fillStyle='#4a1010';
+    if(e<0){g.font='bold 118px Georgia';g.fillText('LEVEL',300,190);g.font='bold 210px Georgia';g.fillText('1',300,400);g.fillStyle='#2a1808';g.font='bold 58px Georgia';['Find 4','numbers.'].forEach((t,i)=>g.fillText(t,300,520+i*70));}
+    else{g.fillStyle='#2a1808';g.font='bold 56px Georgia';['Then find the','hut somewhere','in the map.','','It will tell you','the order to put','your numbers in.'].forEach((t,i)=>g.fillText(t,300,110+i*84,560));}
+    n.tex.needsUpdate=true;
+  }
+  add(0.03,0.5,0.03,0,0,-0.005,cover);
+  add(0.9,0.05,0.14,0,-0.27,-0.05,wood); // the rest it leans on
+}
 // lanterns hung from trees beside the trails
 const lanterns=[],amber=flat(0xff9a2e),iron=lam({color:0x17130f});
 const halo2=new THREE.SpriteMaterial({map:glow('255,140,40'),opacity:0.55,depthWrite:false});
 await tick(0.162);for(const [x,z,,s] of spots){
-  await tick(0.163);if(z>-8||z<-100||pathDist(x,z)>5.5||lanterns.some(l=>Math.hypot(l.x-x,l.z-z)<9))continue;
+  await tick(0.163);if(z>-10||z<-215||pathDist(x,z)>5.5||lanterns.some(l=>Math.hypot(l.x-x,l.z-z)<13))continue;
   const side=nearLane(x,z)>x?1:-1,hx=x+side*(s+0.9);
   bone(scene,[x,3.4,z],[hx,3.1,z],0.09,iron);
   bone(scene,[hx,3.1,z],[hx,2.65,z],0.015,iron);
@@ -1140,6 +1213,21 @@ const right=hands[1].mesh;
 await tick(0.166);part(right,new THREE.CylinderGeometry(0.022,0.022,0.16,12),lam({color:0x3a3f45}),0.085,0.035,0,1,1,1).rotation.x=Math.PI/2;
 part(right,ball,flat(0xfff6dc),0.085,0.035,-0.085,0.026,0.026,0.012);
 const aim=new THREE.Vector3();
+// ---- frames per second, on the right arm beside the torch: green from 70, orange from 40, red below ----
+const FPS={m:null,n:0,at:performance.now(),now:0};
+{
+  const c=document.createElement('canvas');c.width=256;c.height=112;
+  const tex=new THREE.CanvasTexture(c);tex.anisotropy=8;FPS.g=c.getContext('2d');FPS.tex=tex;
+  FPS.m=new THREE.Mesh(new THREE.PlaneGeometry(0.16,0.07),new THREE.MeshBasicMaterial({map:tex,fog:false,transparent:true}));
+  FPS.m.position.set(-0.015,0.082,0.045);FPS.m.rotation.x=-1.05;FPS.m.visible=false;right.add(FPS.m);
+}
+function fpsTick(){
+  FPS.n++;const t=performance.now();if(t-FPS.at<500)return;
+  FPS.now=Math.round(FPS.n*1000/(t-FPS.at));FPS.n=0;FPS.at=t;
+  FPS.m.visible=!!me.fps;if(!me.fps)return;
+  const g=FPS.g;g.clearRect(0,0,256,112);g.fillStyle='rgba(8,10,12,0.82)';g.fillRect(0,0,256,112);
+  g.fillStyle=FPS.now>=70?'#35ff6a':FPS.now>=40?'#ff9a1f':'#ff3030';g.textAlign='center';g.font='bold 74px sans-serif';g.fillText(FPS.now+' FPS',128,82,244);FPS.tex.needsUpdate=true;
+}
 await tick(0.167);let lit=true,aWas=false;
 function night(time){
   torch.visible=lit;
@@ -1157,7 +1245,7 @@ function night(time){
   }
 }
 // bunker code hunt
-const safe=()=>inside(rig.position)||rig.position.y<-0.5||rig.position.y>6.4||(Math.abs(rig.position.x+27)<4&&Math.abs(rig.position.z+6)<3.5)||rig.position.x>150||rig.position.x<-300;
+const safe=()=>inside(rig.position)||rig.position.y<-0.5||rig.position.y>6.4||rig.position.z>6.3||(Math.abs(rig.position.x+27)<4&&Math.abs(rig.position.z+6)<3.5)||rig.position.x>150||rig.position.x<-300;
 await tick(0.168);const code=[0,1,2,3].map(()=>Math.floor(Math.random()*10));
 // perm[spot] = which position in the code that spot's number goes
 const perm=[0,1,2,3];
@@ -1172,19 +1260,20 @@ function note(i,x,y,z,ry){
   const halo3=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('120,255,160'),opacity:0.45,depthWrite:false,blending:THREE.AdditiveBlending}));
   halo3.scale.set(1.8,1.8,1);halo3.position.set(x,y,z);scene.add(halo3);n.m.position.set(x,y,z);n.m.rotation.y=ry;
 }
-// 1: watchtower far behind the cabin
+// 1: the watchtower, at the far end of the forest
 for(let i=0;i<48;i++){
-  await tick(0.172);const a=(i+0.5)/16*Math.PI*2,t=box(1.9,0.12,0.62,Math.cos(a)*1.55,(i+0.5)*10/48-0.06,60+Math.sin(a)*1.55,wood);t.rotation.y=-a;
+  await tick(0.172);const a=(i+0.5)/16*Math.PI*2,t=box(1.9,0.12,0.62,Math.cos(a)*1.55,(i+0.5)*10/48-0.06,TOWZ+Math.sin(a)*1.55,wood);t.rotation.y=-a;
 }
-await tick(0.173);bone(scene,[0,0,60],[0,12.4,60],0.28,wood);spots.push([0,60,12,0.25]);
-for(let i=0;i<8;i++){await tick(0.174);const a=i/8*6.283,x=Math.cos(a)*3.9,z=60+Math.sin(a)*3.9;bone(scene,[x,0,z],[x,12.4,z],0.14,wood);spots.push([x,z,12.4,0.12]);}
-await tick(0.175);const deck=new THREE.Mesh(new THREE.RingGeometry(2.5,4.1,32),lam({map:wood.map,side:THREE.DoubleSide}));deck.rotation.x=-Math.PI/2;deck.position.set(0,10,60);await tick(0.176);scene.add(deck);
-const towerRoof=new THREE.Mesh(new THREE.ConeGeometry(4.8,2,8),wood);towerRoof.position.set(0,13.4,60);await tick(0.177);scene.add(towerRoof);
-note(0,0,11.1,63.4,Math.PI);
+await tick(0.173);bone(scene,[0,0,TOWZ],[0,12.4,TOWZ],0.28,wood);spots.push([0,TOWZ,12,0.25]);
+for(let i=0;i<8;i++){await tick(0.174);const a=i/8*6.283,x=Math.cos(a)*3.9,z=TOWZ+Math.sin(a)*3.9;bone(scene,[x,0,z],[x,12.4,z],0.14,wood);spots.push([x,z,12.4,0.12]);}
+await tick(0.175);const deck=new THREE.Mesh(new THREE.RingGeometry(2.5,4.1,32),lam({map:wood.map,side:THREE.DoubleSide}));deck.rotation.x=-Math.PI/2;deck.position.set(0,10,TOWZ);await tick(0.176);scene.add(deck);
+const towerRoof=new THREE.Mesh(new THREE.ConeGeometry(4.8,2,8),wood);towerRoof.position.set(0,13.4,TOWZ);await tick(0.177);scene.add(towerRoof);
+for(const [y,r] of [[11.6,5],[3.2,3]]){const l=new THREE.PointLight(0xff9a40,1.3,14),q=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('255,150,60'),opacity:0.8,depthWrite:false,blending:THREE.AdditiveBlending}));l.position.set(0.6,y,TOWZ+0.6);q.position.copy(l.position);q.scale.set(r,r,1);scene.add(l,q);const c=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.3,0.22),amber);c.position.copy(l.position);scene.add(c);} // lamps, so the tower can be seen through the trees
+note(0,0,11.1,TOWZ+3.4,Math.PI);
 // 2: nailed to a tree
 // pick a tree on a trail with nothing standing in front of its number
 const clearFront=([x,z])=>{const f=nearLane(x,z)>x?1:-1;return !spots.some(([a,b,,c])=>!(a===x&&b===z)&&Math.hypot(a-(x+f*1.6),b-z)<1.4+c);};
-await tick(0.178);const [tx,tz,,ts]=spots.find(t=>t[1]<-45&&t[1]>-115&&pathDist(t[0],t[1])<6&&clearFront(t))||spots.find(clearFront)||spots[0];
+await tick(0.178);const [tx,tz,,ts]=spots.find(t=>t[1]<-90&&t[1]>-190&&pathDist(t[0],t[1])<6&&clearFront(t))||spots.find(clearFront)||spots[0];
 const face=nearLane(tx,tz)>tx?1:-1;
 const ty=terr(tx,tz)+1.4,off=ts*1.22+0.16;
 await tick(0.179);box(0.06,0.8,0.7,tx+face*(off-0.05),ty,tz,wood);
@@ -1195,18 +1284,18 @@ await tick(0.180);notes[2].m.rotation.order='YXZ';notes[2].m.rotation.x=-Math.PI
 // 4: graveyard
 await tick(0.181);const stone=lam({color:0x6a7276});
 for(let i=0;i<12;i++){
-  await tick(0.182);const x=20+(i%4)*2.6,z=-72+Math.floor(i/4)*3.4;
+  await tick(0.182);const x=20+(i%4)*2.6,z=-144+Math.floor(i/4)*3.4;
   box(0.9,1.3,0.25,x,terr(x,z)+0.65,z,stone);box(0.9,0.2,1.6,x,terr(x,z)+0.05,z+1,lam({color:0x211a14}));
   if(i===6)note(3,x,terr(x,z)+0.9,z+0.15,0);
 }
 const water=new THREE.Mesh(new THREE.CircleGeometry(9,40),new THREE.MeshPhongMaterial({color:0x0c2a33,specular:0x99bbcc,shininess:90,transparent:true,opacity:0.85}));
-await tick(0.183);water.rotation.x=-Math.PI/2;water.position.set(-24,-0.15,-42);scene.add(water);
+await tick(0.183);water.rotation.x=-Math.PI/2;water.position.set(-24,-0.15,-84);scene.add(water);
 // hatch, keypad and bunker
 await tick(0.184);const bunkerStart=scene.children.length;
 const steel=lam({color:0x4a5258}),concrete=lam({color:0x6a6d68});
-const hatch=box(1.6,0.15,1.6,-9,0.55,-6,steel);
-await tick(0.185);bone(scene,[-9,0,-7.35],[-9,1.1,-7.35],0.08,steel);
-const pad=panel(0.6,0.84,360,500);pad.m.position.set(-9,1.45,-7.3);
+const PADW=1.5,PADH=2.083; // the code panel, big, on the back wall of the hut
+await tick(0.185);box(PADW+0.18,PADH+0.16,0.05,-7.6,1.13,-9.385,steel);
+const pad=panel(PADW,PADH,360,500);pad.m.position.set(-7.6,1.13,-9.35);
 await tick(0.186);let entry='',open=false;
 const padKeys=['1','2','3','4','5','6','7','8','9','C','0',''];
 function drawPad(msg){
@@ -1224,7 +1313,7 @@ function padPress(uv){
   if(!t||open)return;
   entry=t==='C'?'':entry+t;
   if(entry.length<4)return drawPad();
-  if(entry===code.join('')){open=true;hatch.position.x=-28.7;box(1.4,0.05,1.4,-27,0.58,-6,flat(0x020202));drawPad('OPEN');}
+  if(entry===code.join('')){open=true;drawPad('OPEN');openStairs();}
   else{entry='';drawPad('WRONG');}
 }
 function padTap(e){
@@ -1235,11 +1324,6 @@ function padTap(e){
 // concrete service tunnel
 function rough(base,dots,rx,ry){const t=speckle(base,dots);t.repeat.set(rx,ry);return t;}
 const phong=(o)=>new THREE.MeshPhongMaterial(Object.assign({specular:0x111111,shininess:8},o));
-// shaft and ladder
-const shaft=new THREE.Mesh(new THREE.BoxGeometry(1.4,16.8,1.4,1,40,1),lam({color:0x4c4a44,side:THREE.BackSide}));
-await tick(0.189);shaft.geometry.groups=shaft.geometry.groups.filter((g,i)=>i!==2&&i!==3);shaft.material=Array(6).fill(shaft.material);shaft.position.set(-9,-8,-6);await tick(0.190);scene.add(shaft);
-for(const x of [-9.4,-8.6])box(0.08,21.4,0.08,x,-9.3,-6.64,wood);
-for(let y=-19.7;y<1.3;y+=0.35)box(0.8,0.07,0.07,-9,y,-6.64,wood);
 // wooden hut over the hatch
 await tick(0.191);for(const x of [-13,-5])box(0.2,3.6,7,x,1.8,-6,wood);
 box(8.2,3.6,0.2,-9,1.8,-9.5,wood);
@@ -1249,7 +1333,6 @@ for(const s of [-1,1])box(4.6,0.15,7.8,-9+s*2.1,4.3,-6,wood).rotation.z=-s*0.35;
 for(let y=3.65;y<5;y+=0.25)for(const z of [-9.5,-2.5])box((5.1-y)*5.5,0.26,0.15,-9,y,z,wood);
 await tick(0.193);const hutLamp=new THREE.PointLight(0xffb866,0.9,6);hutLamp.position.set(-9,2.7,-5.5);scene.add(hutLamp);
 await tick(0.194);const inHut=v=>v.y>-2&&Math.abs(v.x+27)<4&&Math.abs(v.z+6)<3.5;
-let climb=0,climbY=0;
 // the order book, hidden until every number is found
 const book=new THREE.Group();await tick(0.195);scene.add(book);book.visible=false;
 const spot=[0,3.82,0,-Math.PI/2];
@@ -1312,13 +1395,13 @@ function courseHold(x,z,m){
   await tick(0.213);tiles.forEach(([x0,x1,z0,z1],i)=>{
     const w=x1-x0,d=z1-z0;
     piece(w,0.2,d,(x0+x1)/2,-20.1,(z0+z1)/2,floorM,false,Math.max(w,d));
-    // the ceiling, with a gap over the foot of the ladder
+    // the ceiling
     const roof=(a,b,c,e)=>{if(b-a>0.01&&e-c>0.01)piece(b-a,0.2,e-c,(a+b)/2,-16.7,(c+e)/2,wallM,false,Math.max(b-a,e-c));};
-    if(i===0){roof(x0,x1,z0,-6.75);roof(x0,x1,-5.3,z1);roof(x0,-27.7,-6.75,-5.3);roof(-26.3,x1,-6.75,-5.3);}
-    else roof(x0,x1,z0,z1);
+    roof(x0,x1,z0,z1);
     // walls wherever no other tile carries the floor on
     for(const side of [0,1,2,3]){
       if(i===tiles.length-1&&side===3)continue; // the far end has the slide wall instead
+      if(i===0&&side===2)continue; // the near end is the foot of the stairs
       const along=side<2,edge=[x0,x1,z0,z1][side],out=side%2?0.01:-0.01;
       let open=[[along?z0:x0,along?z1:x1]];
       tiles.forEach((r,k)=>{
@@ -1349,8 +1432,46 @@ function courseHold(x,z,m){
     sign(right?'>>>':'<<<',1.8,0.5,'#1c0d35','#ffd93d',COURSE[i][0]+a.dx*(HALF-0.03),-18.5,COURSE[i][1]+a.dz*(HALF-0.03),Math.atan2(-a.dx,-a.dz));
   }
 }
-await tick(0.224);for(const dx of [-2.35,2.35])box(3.3,0.04,7,-27+dx,0.02,-6,wood);
-for(const dz of [-2.1,2.1])box(1.4,0.04,2.8,-27,0.02,-6+dz,wood);
+await tick(0.224);box(5,0.04,7,-25.5,0.02,-6,wood);box(3,0.04,1.5,-29.5,0.02,-3.25,wood);box(3,0.04,0.5,-29.5,0.02,-9.25,wood);
+const lid=new THREE.Mesh(new THREE.BoxGeometry(3,0.05,5),wood);lid.position.set(-29.5,0.02,-6.5);scene.add(lid);
+const foot=new THREE.Mesh(new THREE.BoxGeometry(3.2,3.4,0.1),new THREE.MeshPhongMaterial({map:stoneTex(0.8),specular:0x111111,shininess:8}));foot.position.set(-27,-18.4,-8.02);scene.add(foot); // shuts the bottom until the code is right
+const stairs=new THREE.Group();scene.add(stairs);stairs.visible=false;
+{
+  const brick=new THREE.MeshPhongMaterial({map:stoneTex(1),side:THREE.DoubleSide,specular:0x222222,shininess:10,emissive:0x15120f});
+  const quad=(a,b,c,d,w,h)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([...a,...b,...c,...a,...c,...d],3));g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,w,0,w,h,0,0,w,h,0,h].map(v=>v/4),2));g.computeVertexNormals();stairs.add(new THREE.Mesh(g,brick));};
+  const side=(x,z0,z1,y0,y1)=>quad([x,y0,z0],[x,y0,z1],[x,y1,z1],[x,y1,z0],Math.abs(z1-z0),y1-y0);
+  const {x0,x1,x2,x3,top,turn,end,foot:ft}=ST,mid=(x1+x2)/2,up=2.6;
+  side(x0,end,top,-10.1,-0.02);side(x1,turn,top,-10.1,-0.02);side(x2,turn,ft,-20,-7);side(x3,end,ft,-20,-7);
+  quad([x1,-10.1,turn],[x2,-10.1,turn],[x2,-7,turn],[x1,-7,turn],0.2,3);
+  quad([x0,-10,end],[x3,-10,end],[x3,-7,end],[x0,-7,end],x3-x0,3);                         // behind the landing
+  quad([x0,-10,turn],[x3,-10,turn],[x3,-10,end],[x0,-10,end],x3-x0,2.6);                     // the landing
+  const cy=stairY(-30,-9)+up;
+  quad([x0,-0.03,-9],[x1,-0.03,-9],[x1,cy,-9],[x0,cy,-9],2.75,0.1);
+  quad([x0,cy,-9],[x1,cy,-9],[x1,-7.4,turn],[x0,-7.4,turn],2.75,16);                         // overhead, down with the steps
+  quad([x0,-7.4,turn],[x3,-7.4,turn],[x3,-7.4,end],[x0,-7.4,end],x3-x0,2.6);
+  quad([x2,-7.4,turn],[x3,-7.4,turn],[x3,-17.4,ft],[x2,-17.4,ft],2.45,18);
+  quad([-28.6,-17.4,ft],[-25.4,-17.4,ft],[-25.4,-16.7,ft],[-28.6,-16.7,ft],3.2,0.7);
+  quad([-28.6,-20,ft],[x2,-20,ft],[x2,-17.4,ft],[-28.6,-17.4,ft],0.65,2.6);quad([x3,-20,ft],[-25.4,-20,ft],[-25.4,-17.4,ft],[x3,-17.4,ft],0.1,2.6);
+  const stepG=new THREE.BoxGeometry(1,1,1),steps=new THREE.InstancedMesh(stepG,new THREE.MeshPhongMaterial({map:stoneTex(0.5),specular:0x222222,shininess:10,emissive:0x1b1713}),80),o=new THREE.Object3D();
+  for(let i=0;i<40;i++){
+    const z=top-(i+0.5)*19/40;o.position.set((x0+x1)/2,stairY(-30,z)-0.25,z);o.scale.set(x1-x0,0.5,19/40+0.02);o.updateMatrix();steps.setMatrixAt(i,o.matrix);
+    const w=turn+(i+0.5)*15/40;o.position.set((x2+x3)/2,stairY(-26,w)-0.25,w);o.scale.set(x3-x2,0.5,15/40+0.02);o.updateMatrix();steps.setMatrixAt(40+i,o.matrix);
+  }
+  steps.frustumCulled=false;stairs.add(steps);
+  const bulb=new THREE.SpriteMaterial({map:glow('255,170,80'),depthWrite:false,blending:THREE.AdditiveBlending,fog:false});
+  for(const [x,y,z] of [[x0+0.12,-2.2,-11.5],[x0+0.12,-6.6,-19.5],[-28.05,-8.1,end+0.15],[x3-0.12,-11.4,-18.5],[x3-0.12,-16,-11.5]]){
+    const l=new THREE.PointLight(0xffb060,1.1,10);l.position.set(x,y,z);scene.add(l);
+    const f=new THREE.Sprite(bulb);f.position.set(x,y,z);f.scale.set(0.9,0.9,1);stairs.add(f);
+    const c=new THREE.Mesh(ball,flat(0xffd9a0));c.position.set(x,y,z);c.scale.setScalar(0.07);stairs.add(c);
+  }
+}
+const downSign=panel(1.5,0.36,512,123);{const g=downSign.g;g.fillStyle='#1c0d35';g.fillRect(0,0,512,123);g.fillStyle='#ffd93d';g.textAlign='center';g.font='bold 62px sans-serif';g.fillText('LEVEL 2: DOWN',256,84,490);}
+downSign.m.position.set(-30.87,1.7,-6);downSign.m.rotation.y=Math.PI/2;downSign.m.visible=false;
+function openStairs(){ // the right code: the trapdoor goes and a stone stairway is there
+  ST.open=true;lid.visible=false;lid.position.y-=60;lid.updateMatrixWorld();foot.position.y-=60;foot.updateMatrixWorld();downSign.m.visible=true;
+  if(ac){const at=out3d({x:-29.5,y:0,z:-6.5});tone(at,'sawtooth',70,34,1.6,0.5);hiss(at,'lowpass',420,1.8,0.9);}
+  askFit('THE STAIRS ARE OPEN','WALK DOWN TO LEVEL 2',4);
+}
 box(0.8,0.06,1.1,-24,0.33,-5,wood);
 await tick(0.225);for(const dx of [-0.32,0.32])for(const dz of [-0.47,0.47])box(0.07,0.3,0.07,-24+dx,0.15,-5+dz,wood);
 book.position.set(-24,0.57,-5);book.rotation.set(-0.8,-Math.PI/2,0);await tick(0.226);book.scale.setScalar(0.75);book.visible=true;
@@ -1358,23 +1479,26 @@ function secrets(dtLast){
   hunting4();
   const p=rig.position;
   const hutDoor=v=>Math.abs(v.x+27)<0.7&&v.z>-3.5;
-  if(!climb&&inHut(drawn)!==inHut(p)&&!(hutDoor(drawn)&&hutDoor(p))){p.x=drawn.x;p.z=drawn.z;vel.x=vel.z=0;}
-  if(!climb&&open&&p.y>-1&&p.y<2&&Math.hypot(p.x+27,p.z+6)<0.8){climb=-1;climbY=p.y;}
-  if(!climb&&!slide&&p.y>-17.8&&p.y<-10){p.y=-17.8;vel.y=Math.min(0,vel.y);}
-  if(!climb&&!slide&&p.y<-10){
-    const o=renderer.xr.isPresenting?head:{x:0,z:0},q=courseHold(p.x+o.x,p.z+o.z,0.3);if(q.d>0){p.x=q.x-o.x;p.z=q.z-o.z;}
-    // the ladder is one way: there is no climbing back up from the tunnel
+  const o=renderer.xr.isPresenting?head:{x:0,z:0},sx=p.x+o.x,sz=p.z+o.z;
+  const onStairs=(q,z)=>ST.open&&q.x>-34&&q.x<-22&&z<-2&&z>-30&&((q.y<-0.3&&q.y>=-10)||(q.y<-10&&z<-7.6));
+  const stair=onStairs(p,sz),was=onStairs(drawn,drawn.z+o.z);
+  if(!stair&&!was&&p.y>-2&&inHut(drawn)!==inHut(p)&&!(hutDoor(drawn)&&hutDoor(p))){p.x=drawn.x;p.z=drawn.z;vel.x=vel.z=0;}
+  if(stair){
+    let x=sx,z=sz;
+    if(!was&&drawn.y<-10&&(sx<-27.8||sx>-25.6))z=-7.59; // only through the doorway at the bottom
+    else if(z>ST.turn)x=x<-28.05?Math.max(ST.x0+0.3,Math.min(ST.x1-0.3,x)):Math.max(ST.x2+0.3,Math.min(ST.x3-0.3,x));
+    else{x=Math.max(ST.x0+0.3,Math.min(ST.x3-0.3,x));z=Math.max(ST.end+0.3,z);}
+    p.x=x-o.x;p.z=z-o.z;
+    const roof=stairY(x,z)+1.75;if(z<-9&&p.y>roof){p.y=roof;vel.y=Math.min(0,vel.y);}
+  }else if(!slide&&p.y<-10){
+    if(p.y>-17.8){p.y=-17.8;vel.y=Math.min(0,vel.y);}
+    const q=courseHold(sx,sz,0.3);if(q.d>0){p.x=q.x-o.x;p.z=q.z-o.z;}
   }
-  if(climb){
-    climbY+=climb*6*dtLast;
-    p.set(-27,climbY,-5.9);vel.set(0,0,0);walking=false;
-    if(climb<0&&climbY<=-20){p.set(-27,-20,-4.6);climb=0;yaw=Math.PI;}
-    drawn.copy(p);
-  }
+  stairs.visible=ST.open&&p.x>-60&&p.x<20&&p.z<30&&(p.y<-0.3||Math.hypot(p.x+27,p.z+6)<12);
   if(renderer.xr.isPresenting)for(const h of hands){
     const q=pad.m.worldToLocal(h.mesh.position.clone());
-    const on=Math.abs(q.z)<0.17&&Math.abs(q.x)<0.3&&Math.abs(q.y)<0.42;
-    if(on&&!h.padDown)padPress({x:q.x/0.6+0.5,y:q.y/0.84+0.5});
+    const on=Math.abs(q.z)<0.17&&Math.abs(q.x)<PADW/2&&Math.abs(q.y)<PADH/2;
+    if(on&&!h.padDown)padPress({x:q.x/PADW+0.5,y:q.y/PADH+0.5});
     h.padDown=on;
   }
 }
@@ -1443,12 +1567,12 @@ function sticks(){
 // solid collisions for bodies and monsters
 function pushOut(p,r,feet){
   if(!SEAT.on&&feet<0.5&&feet>-1){const dx=p.x-SEAT.x,dz=p.z-SEAT.z,d=Math.hypot(dx,dz),min=0.36+r;if(d<min&&d>0.001){p.x=SEAT.x+dx/d*min;p.z=SEAT.z+dz/d*min;}}
-  for(const [x,z,h,s] of feet<-10?[]:spots.concat(rocks)){
+  for(const list of feet<-10||p.x>150||p.x<-300?NONE:[spots,rocks])for(const [x,z,h,s] of list){
     const dx=p.x-x,dz=p.z-z,min=s+r;
     if(Math.abs(dx)>min||Math.abs(dz)>min||feet+0.4>h)continue;
     const d=Math.hypot(dx,dz)||1;if(d<min){p.x=x+dx/d*min;p.z=z+dz/d*min;}
   }
-  for(const b of solids){
+  for(const b of solidsNear(p.x,p.z)){
     if(b.walk&&feet>0.3&&feet>b.max.y-1.6)continue;
     if(b.max.y<feet+(b.max.x>4.7&&b.min.x<5.8&&b.max.y<0.6&&b.min.z>0.1&&b.max.z<2?0.3:0.65)||b.min.y>feet+1.1)continue;
     const l=p.x-(b.min.x-r),R2=b.max.x+r-p.x,n=p.z-(b.min.z-r),F=b.max.z+r-p.z,m=Math.min(l,R2,n,F);
@@ -1530,6 +1654,11 @@ function bodyStop(c,feet,from){ // c is where your body is now (x,z); push it ba
     });
   }
 }
+const near8=new Map(),NONE=[];
+function solidsNear(x,z){
+  if(near8.n!==solids.length){near8.n=solids.length;near8.clear();for(const b of solids)for(let i=Math.floor((b.min.x-1.5)/8);i<=Math.floor((b.max.x+1.5)/8);i++)for(let k=Math.floor((b.min.z-1.5)/8);k<=Math.floor((b.max.z+1.5)/8);k++){const key=i*4096+k;if(!near8.has(key))near8.set(key,[]);near8.get(key).push(b);}}
+  return near8.get(Math.floor(x/8)*4096+Math.floor(z/8))||NONE;
+}
 const pool=[];
 function prepare(){
   if(pool.length)return;
@@ -1562,7 +1691,7 @@ function batch(){
     }
     o.visible=false;
   }
-  const keep=new Set([hatch,...arms.flatMap(a=>[a.upper,a.lower,a.elbow,a.delt])]),groups=new Map();
+  const keep=new Set([lid,foot,...arms.flatMap(a=>[a.upper,a.lower,a.elbow,a.delt])]),groups=new Map();
   const id=t=>t?t.uuid:'';
   for(const o of scene.children){
     const p=o.position,zone=p.x<-300?'park':p.x>1200?'dream':p.x>700?'l188':p.x>300?'back':p.x>150?'mall':p.y<-1?'under':'world';
@@ -1719,9 +1848,90 @@ function portal(x,z,ry){
   g.add(new THREE.Mesh(new THREE.CircleGeometry(0.78,40),new THREE.MeshBasicMaterial({map:swirl,transparent:true,side:THREE.DoubleSide})));
   return g;
 }
-await tick(0.247);portal(0,2.75+OUT,Math.PI);sign('SHOP',1.3,0.36,'#1c0d35','#ffffff',0,2.15,2.7+OUT,Math.PI);
+sign('SHOP',1.3,0.36,'#1c0d35','#ffffff',0,3.5,5.58,Math.PI);
+// ---- stone pathways between the maps ----
+// Each one is a corridor with two corners, built twice: once outside each map it joins. Halfway along the middle
+// stretch, where you can see out of neither end, you are moved to the same spot in the other copy.
+const rockMat=new THREE.MeshBasicMaterial({map:rockTex(),vertexColors:true,fog:false,side:THREE.DoubleSide});
+const PH_=2.9,PW=1.5,LEG=11,PLACES={forest:'FOREST',mall:'SHOP',park:'NEXTBOTS',arena:'INFECTION'};
+async function pathway(name,za,ax,az,da,w,db,zb,bx,bz){ // from map za (door at ax,az, walking da along z), w metres sideways, then db along z into map zb
+  const zm=da*LEG,ze=zm+db*LEG,sg=Math.sign(w),pair=[];
+  // cool light falls in at the two corners; the stretches between are dim
+  const lamps=[[0,2.3,zm,2.1],[w,2.3,zm,2.1],[0,2.2,da*0.8,0.55],[w,2.2,ze-db*0.8,0.55]];
+  const light=(x,y,z,nx,ny,nz)=>{let v=0.33;for(const [lx,ly,lz,k] of lamps){const dx=lx-x,dy=ly-y,dz=lz-z,d2=dx*dx+dy*dy+dz*dz,d=Math.sqrt(d2)||1;v+=k*Math.max(0.12,0.25+0.75*(dx*nx+dy*ny+dz*nz)/d)/(1.6+d2*0.55);}return Math.min(1.5,v);};
+  // the rock is a plain corridor pushed out of shape, by the same amount wherever the same spot is used, so nothing gapes
+  const rnd3=(a,b,c)=>{const v=Math.sin(a*127.1+b*311.7+c*74.7)*43758.5453;return v-Math.floor(v);};
+  const lump=(x,y,z)=>{const i=Math.floor(x),j=Math.floor(y),k=Math.floor(z),f=t=>t*t*(3-2*t),u=f(x-i),v=f(y-j),q=f(z-k);let o=0;for(const a of [0,1])for(const b of [0,1])for(const c of [0,1])o+=rnd3(i+a,j+b,k+c)*(a?u:1-u)*(b?v:1-v)*(c?q:1-q);return o;};
+  const line=[[0,0],[0,zm],[w,zm],[w,ze]];
+  const bend=(x,y,z)=>{
+    let best=null;for(let i=0;i<3;i++){const [ax,az]=line[i],ux=line[i+1][0]-ax,uz=line[i+1][1]-az,t=Math.max(0,Math.min(1,((x-ax)*ux+(z-az)*uz)/(ux*ux+uz*uz))),cx=ax+ux*t,cz=az+uz*t,d=Math.hypot(x-cx,z-cz);if(!best||d<best.d-1e-6)best={cx,cz,d};}
+    const ease=Math.min(1,Math.min(Math.abs(z)+(Math.abs(x)>PW+0.01?9:0),Math.abs(z-ze)+(Math.abs(x-w)>PW+0.01?9:0))/0.9); // meets the doorway exactly
+    const d=best.d||1,out=Math.min(1,best.d/PW),up=y/PH_,big=lump(x*0.7+5,y*0.8,z*0.7+9),small=lump(x*1.9+31,y*2.1+7,z*1.9+3);
+    const into=ease*out*(Math.min(1,y/0.35)*(big*0.16+small*0.1)+up*up*(0.3+big*0.3)); // bulges, and leans in overhead
+    const drop=ease*(up>0.99?out*out*0.34+big*0.36+small*0.14:up*(small-0.5)*0.22),lift=y<0.01?0.02+0.05*small*ease*(1-0.6*(1-out)):0;
+    return [x+(best.cx-x)/d*into,y-drop+lift,z+(best.cz-z)/d*into];
+  };
+  for(const end of [0,1]){
+    await tick(true);
+    const cells=new Set(),zoneOf=end?zb:za,ox=end?bx-w:ax,oz=end?bz-ze:az;
+    const fill=(x0,x1,z0,z1)=>{for(let x=x0;x<x1-0.01;x+=0.5)for(let z=z0;z<z1-0.01;z+=0.5)cells.add(Math.round(x*2)+','+Math.round(z*2));};
+    const span=(a,b)=>[Math.min(a,b),Math.max(a,b)],short=5.5;
+    const one=span(end?zm-da*short:0,zm+da*PW),three=span(zm-db*PW,end?ze:zm+db*short);
+    fill(-PW,PW,...one);fill(Math.min(0,w)-PW,Math.max(0,w)+PW,zm-PW,zm+PW);fill(w-PW,w+PW,...three);
+    const B={P:[],U:[],C:[]};
+    const face=(k,q,n)=>{ // one patch of rock: two flat facets, each lit by the way it really faces
+      const p=q.map(c=>bend(...c)),odd=rnd3(q[0][0]*2,q[0][1]*3,q[0][2]*2)<0.5;
+      for(const tri of odd?[[0,1,2],[0,2,3]]:[[0,1,3],[1,2,3]]){
+        const [a,b,c]=tri.map(i=>p[i]),e=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],f=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+        let m=[e[1]*f[2]-e[2]*f[1],e[2]*f[0]-e[0]*f[2],e[0]*f[1]-e[1]*f[0]];const L=Math.hypot(...m)||1,t=m[0]*n[0]+m[1]*n[1]+m[2]*n[2]<0?-1/L:1/L;m=m.map(v=>v*t);
+        const tone=0.86+0.28*rnd3(a[0]+tri[1],a[1],a[2]);
+        for(const i of tri){const [x,y,z]=p[i],l=light(x,y,z,...m)*tone*(k?0.82:1);B.P.push(x+ox,y,z+oz);B.C.push(l*0.93,l*0.95,l*1.06);const o=q[i];if(n[1])B.U.push(o[0]/3,o[2]/3);else B.U.push((n[0]?o[2]:o[0])/3,o[1]/3);}
+      }
+    };
+    for(const key of cells){
+      const [i,k]=key.split(',').map(Number),x=i/2,z=k/2,X=x+0.5,Z=z+0.5,has=(a,b)=>cells.has((i+a)+','+(k+b));
+      face(1,[[x,0,z],[X,0,z],[X,0,Z],[x,0,Z]],[0,1,0]);face(0,[[x,PH_,z],[X,PH_,z],[X,PH_,Z],[x,PH_,Z]],[0,-1,0]);
+      const mouth=(z0)=>(!end&&z0===0&&Math.abs(x+0.25)<PW)||(end&&z0===ze&&Math.abs(x+0.25-w)<PW);
+      for(const [a,b,n] of [[-1,0,[1,0,0]],[1,0,[-1,0,0]],[0,-1,[0,0,1]],[0,1,[0,0,-1]]]){
+        if(has(a,b)||(b&&mouth(b<0?z:Z)))continue;
+        const p0=a<0?[x,z]:a>0?[X,z]:b<0?[x,z]:[x,Z],p1=a<0?[x,Z]:a>0?[X,Z]:b<0?[X,z]:[X,Z];
+        for(let h=0;h<5;h++){const y0=h*PH_/5,y1=y0+PH_/5;face(0,[[p0[0],y0,p0[1]],[p1[0],y0,p1[1]],[p1[0],y1,p1[1]],[p0[0],y1,p0[1]]],n);}
+      }
+    }
+    const G=new THREE.Group();scene.add(G);G.visible=false;
+    {const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(B.P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(B.U,2));g.setAttribute('color',new THREE.Float32BufferAttribute(B.C,3));g.computeBoundingSphere();G.add(new THREE.Mesh(g,rockMat));}
+    { // a small green board on the wall, saying where this way goes
+      const n=panel(0.62,0.44,496,352),q=n.g;q.fillStyle='#0f3d1c';q.fillRect(0,0,496,352);q.strokeStyle='#4a3420';q.lineWidth=22;q.strokeRect(11,11,474,330);
+      q.fillStyle='#eafbe9';q.textAlign='center';q.font='bold 40px sans-serif';q.fillText('THIS WAY TO',248,120);q.font='bold 74px sans-serif';q.fillText(PLACES[end?za:zb],248,222,430);q.font='bold 30px sans-serif';q.fillText('KEEP GOING',248,290);n.tex.needsUpdate=true;
+      const sd=end?-1:1,bx_=(end?w:0)+sd*1.02,bz_=end?ze-db*4.4:da*4.4;n.m.position.set(bx_+ox,1.35,bz_+oz);n.m.rotation.y=-sd*Math.PI/2;scene.remove(n.m);G.add(n.m);
+      const back=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.48,0.66),flat(0x2c2118));back.position.set(bx_+ox+sd*0.26,1.35,bz_+oz);G.add(back);
+    }
+    // where your body may be: each stretch, reaching a metre into the room at the open end
+    const m=0.42,h1=span(end?zm-da*short:-da*1.1,zm+da*(PW-m)),h3=span(zm-db*(PW-m),end?ze+db*1.1:zm+db*short);
+    const hold=[[ox-PW+m,ox+PW-m,oz+h1[0],oz+h1[1]],[ox+Math.min(0,w)-PW+m,ox+Math.max(0,w)+PW-m,oz+zm-PW+m,oz+zm+PW-m],[ox+w-PW+m,ox+w+PW-m,oz+h3[0],oz+h3[1]]];
+    const c={zone:zoneOf,G,hold,end,ox,oz,w,zm,mx:ox+w/2,mz:oz+zm,name};pair.push(c);PATHS.push(c);
+  }
+  pair[0].to=pair[1];pair[1].to=pair[0];
+}
+// a wall along x with doorways in it: [middle, half width] of each, all 2.9 m high
+function gapWall(x0,x1,h,t,z,gaps,make){
+  let at=x0;for(const [c,r] of gaps){if(c-r>at)make(c-r-at,h,t,(at+c-r)/2,h/2,z);make(r*2,h-PH_,t,c,(h+PH_)/2,z);at=c+r;}
+  if(x1>at)make(x1-at,h,t,(at+x1)/2,h/2,z);
+}
 const M=200,solid=c=>new THREE.MeshBasicMaterial({color:c,fog:false});
 function slab(w,h,d,x,y,z,m,hit){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);scene.add(o);if(hit)solidMeshes.push(o);return o;}
+// ---- the huge stone wall behind the house: nothing past it can be seen from the forest ----
+{
+  const m=new THREE.MeshPhongMaterial({map:stoneTex(1),specular:0x111111,shininess:6,emissive:0x5a5f63,emissiveMap:stoneTex(1),emissiveIntensity:0.42});
+  const piece=(w,h,d,x,y,z,hit)=>{const o=slab(w,h,d,x,y,z,m,hit),uv=o.geometry.attributes.uv,n=o.geometry.attributes.normal;for(let i=0;i<uv.count;i++){const a=Math.abs(n.getX(i))>0.5?d:w,b=Math.abs(n.getY(i))>0.5?d:h;uv.setXY(i,(uv.getX(i)*a+x-w/2)/5,(uv.getY(i)*b+y-h/2)/5);}return o;};
+  const T=44;
+  for(let x=-90;x<90;x+=12){const a=x,b=x+12;if(b<=-1.6||a>=1.6)piece(12,T,1.6,x+6,T/2-1,BACK+0.8,true);else{piece(-1.6-a,T,1.6,(a-1.6)/2,T/2-1,BACK+0.8,true);piece(b-1.6,T,1.6,(b+1.6)/2,T/2-1,BACK+0.8,true);piece(3.2,T-1-3,1.6,0,(T-1+3)/2,BACK+0.8,false);}}
+  for(let x=-84;x<=84;x+=12)if(Math.abs(x)>8){piece(2.2,T-4,1.1,x,(T-4)/2-1,BACK-0.4,true);piece(2.9,1.4,1.7,x,0.6,BACK-0.6,true);} // buttresses
+  for(const y of [6.5,20,34])piece(180,0.7,0.5,0,y,BACK-0.15,false);
+  {const rk=new THREE.MeshPhongMaterial({map:rockTex(),color:0x8a8a94,specular:0x111111,shininess:5});for(const e of [-1,1])slab(0.5,3.4,2.2,e*1.8,1.6,7.05,rk,true);slab(4.1,0.5,2.2,0,3.2,7.05,rk);} // the covered way from the house into the wall
+  const f=new THREE.SpriteMaterial({map:glow('255,150,60'),depthWrite:false,blending:THREE.AdditiveBlending});
+  for(const x of [-54,-30,-14,14,30,54]){const l=new THREE.PointLight(0xff9a40,1.3,13);l.position.set(x+2,3.1,BACK-1);scene.add(l);const q=new THREE.Sprite(f);q.position.set(x+2,3.1,BACK-0.45);q.scale.set(1.6,1.9,1);scene.add(q);const c=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.08,0.3,10),iron);c.position.set(x+2,2.75,BACK-0.3);scene.add(c);}
+}
 // seamless epoxy quartz floor: fine coloured chips under a glossy coat
 const tc=document.createElement('canvas');tc.width=tc.height=1024;await tick(0.248);const tg=tc.getContext('2d');
 tg.fillStyle='#a9a49c';tg.fillRect(0,0,1024,1024);
@@ -1746,7 +1956,7 @@ await tick(0.253);if(false){
 const mall_white=solid(0xd6cfc8),mall_frame2=solid(0x17131c),mall_wood2=solid(0x8a4b2a),mall_night2=new THREE.MeshBasicMaterial({color:0x2a1260,fog:false,side:THREE.BackSide});
 slab(80,50,90,M,20,0,mall_night2);
 await tick(0.254);for(const s of [-1,1])slab(0.3,4.6,34,M+s*10,2.3,0,mall_white);
-for(const z of [-17,17])slab(20,4.6,0.3,M,2.3,z,mall_white);
+gapWall(M-10,M+10,4.6,0.3,17,[[M,1.5]],(w,h,d,x,y,z)=>slab(w,h,d,x,y,z,mall_white));gapWall(M-10,M+10,4.6,0.3,-17,[[M-5,1.5],[M+1,1.5]],(w,h,d,x,y,z)=>slab(w,h,d,x,y,z,mall_white));
 // pitched glass roof frame
 for(let z=-17;z<=17;z+=4.25)for(const s of [-1,1])bone(scene,[M+s*10,4.6,z],[M,8.2,z],0.11,mall_frame2);
 await tick(0.255);for(const [x,y] of [[-10,4.6],[-5,6.4],[0,8.2],[5,6.4],[10,4.6]])slab(0.2,0.2,34,M+x,y,0,mall_frame2);
@@ -1764,23 +1974,30 @@ for(const [x,z] of [[-2.8,-2],[2.8,6]]){
 }
 await tick(0.258);slab(2.4,0.02,3,M+7.7,0.03,-6.2,solid(0xb3202a));
 for(const z of [-6,8]){await tick(0.260);const l=new THREE.PointLight(0xfff0e0,0.9,20);l.position.set(M,4,z);scene.add(l);}
-// teleport machine back to the forest
-portal(M,13,Math.PI);
-await tick(0.261);for(const dx of [-1.05,1.05]){await tick(0.262);slab(0.4,2.3,0.5,M+dx,1.15,13,mall_frame2,true);for(let y=0.5;y<2.2;y+=0.4)slab(0.42,0.08,0.52,M+dx,y,13,solid(0x8affc1));}
-slab(2.5,0.35,0.55,M,2.45,13,mall_frame2);sign('BACK TO FOREST',2.4,0.32,'#1c0d35','#ffffff',M,2.45,12.7,Math.PI);
-await tick(0.263);slab(1.6,0.04,1.4,M,0.04,12.6,solid(0xb98cff));
+// the ways out of the shop, all on foot
+sign('FOREST',1.9,0.42,'#0d2417','#8dffb0',M+2.8,1.75,16.8,Math.PI);
+await pathway('shop','forest',0,5.86,1,8,-1,'mall',M,17);
 function travel(){
   const p=rig.position,o=renderer.xr.isPresenting?head:{x:0,z:0},x=p.x+o.x,z=p.z+o.z;
   const go=(tx,tz,face)=>{p.set(tx-o.x,0,tz-o.z);yaw=face;vel.set(0,0,0);drawn.copy(p);hands.forEach(h=>h.anchor=null);};
-  if(x<-700){if(p.y<1&&Math.abs(x-IX)<0.8&&Math.abs(z-18)<0.6)go(M,-9,Math.PI);}
-  else if(x<-300){if(p.y<1&&Math.abs(x+400)<0.9&&z<-47.6)go(M,-9,Math.PI);}
-  else if(x<150){if(p.y<1&&Math.abs(x)<0.8&&z>2.2+OUT&&z<3.1+OUT)go(M,-9,Math.PI);}
-  else if(x>150&&x<300&&Math.abs(x-(M-4))<0.9&&z<-14.8){go(IX,15,0);enterArena();}
-  else if(x>150&&x<300&&Math.abs(x-M)<0.9&&z<-14.8){go(-400,-43,Math.PI);enterPark();}
-  else if(x>300){if(p.y<1&&Math.hypot(x-476.5,z-39.5)<0.5)go(0,0.5,-Math.PI/2);}
-  else if(Math.abs(x-M)<0.9&&z>12&&z<14)go(0,0.5,-Math.PI/2);
-  else{
-    p.x=Math.max(M-9.5,Math.min(M+9.5,x))-o.x;p.z=Math.max(-16.3,Math.min(16.3,z))-o.z;
+  const zone=x<-700?'arena':x<-300?'park':x<150?'forest':x<300?'mall':'';
+  for(const c of PATHS)c.G.visible=c.zone===zone&&p.y>-0.5&&Math.hypot(x-c.mx,z-c.mz)<(zone==='forest'?26:75);
+  if(!zone){if(x<700&&p.y<1&&Math.hypot(x-476.5,z-39.5)<0.5)go(0,0.5,-Math.PI/2);return;} // out of the backrooms
+  if(p.y<-0.3&&zone==='forest'&&(ST.open||p.y<-1))return;
+  const rects=[zone==='arena'?[IX-39.1,IX+39.1,-39.1,39.1]:zone==='park'?[PX-49.4,PX+49.4,-49.4,49.4]:zone==='mall'?[M-9.5,M+9.5,-16.3,16.3]:[-78,78,DEEP,BACK-0.6]],here=PATHS.filter(c=>c.zone===zone);
+  const room=rects[0];if(p.y<2.2)for(const c of here)rects.push(...c.hold);
+  const q=holdIn(rects,x,z);if(q.d>0){p.x=q.x-o.x;p.z=q.z-o.z;}
+  if(q.r===room||(q.x>=room[0]&&q.x<=room[1]&&q.z>=room[2]&&q.z<=room[3]))return;
+  if(p.y>1.9){p.y=1.9;vel.y=Math.min(0,vel.y);} // the corridor's ceiling
+  for(const c of here){
+    if(Math.abs(q.z-c.mz)>PW)continue;
+    const s=(q.x-c.ox)/c.w; // how far across the middle stretch, 0 to 1
+    if(s<-0.2||s>1.2||(c.end?s>0.48:s<0.52))continue;
+    const dx=c.to.ox-c.ox,dz=c.to.oz-c.oz; // the same spot in the other copy
+    p.x+=dx;p.z+=dz;drawn.x+=dx;drawn.z+=dz;eye.x+=dx;eye.z+=dz;
+    for(const h of hands){for(const v of [h.anchor,h.rest])if(v){v.x+=dx;v.z+=dz;}h.mesh.position.x+=dx;h.mesh.position.z+=dz;}
+    if(c.to.zone==='arena')enterArena();else if(c.to.zone==='park')enterPark();
+    c.G.visible=false;c.to.G.visible=true;rig.updateMatrixWorld();return;
   }
 }
 // ---- spatial audio: footsteps, monster voices, heartbeat ----
@@ -1807,7 +2024,7 @@ function surfaceAt(p){
   if(p.x<-700)return p.y>0.5?'wood':'leaves';
   if(p.y<-10||p.x>150||p.x<-300)return 'stone';
   if(inside(p)||p.y>2.5||(Math.abs(p.x+27)<4&&Math.abs(p.z+6)<3.5))return 'wood';
-  if(Math.hypot(p.x+24,p.z+42)<9)return 'water';
+  if(Math.hypot(p.x+24,p.z+84)<9)return 'water';
   return 'leaves';
 }
 function footstep(p,force){
@@ -1892,12 +2109,12 @@ function flashlight(dt,time){
 let shadows=false,pondMirror=null,slow=0,beatT=0;
 function setShadows(){
   shadows=true;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
-  torch.castShadow=true;torch.shadow.mapSize.set(512,512);torch.shadow.camera.near=0.3;torch.shadow.camera.far=25;torch.shadow.bias=-0.002;
+  torch.castShadow=true;torch.shadow.mapSize.set(1024,1024);torch.shadow.camera.near=0.3;torch.shadow.camera.far=25;torch.shadow.bias=-0.002;
   const skip=new Set();[me4,...hands.map(h=>h.mesh),...arms.flatMap(a=>[a.upper,a.lower,a.elbow,a.delt])].forEach(o=>o.traverse(c=>skip.add(c)));
   scene.traverse(o=>{if(o.isMesh&&!skip.has(o)&&o.material&&(o.material.isMeshLambertMaterial||o.material.isMeshPhongMaterial)&&!o.material.transparent){o.castShadow=o.receiveShadow=true;}});
   if(THREE.Reflector){
-    pondMirror=new THREE.Reflector(new THREE.CircleGeometry(9,40),{textureWidth:384,textureHeight:384,color:0x40606a});
-    pondMirror.rotation.x=-Math.PI/2;pondMirror.position.set(-24,-0.17,-42);scene.add(pondMirror);water.material.opacity=0.45;
+    pondMirror=new THREE.Reflector(new THREE.CircleGeometry(9,40),{textureWidth:640,textureHeight:640,color:0x40606a});
+    pondMirror.rotation.x=-Math.PI/2;pondMirror.position.set(-24,-0.17,-84);scene.add(pondMirror);water.material.opacity=0.45;
   }
 }
 // ---- everything that runs each frame ----
@@ -1931,7 +2148,7 @@ function effects(dt,time){
   const near=Math.min(...monsters.map((m,i)=>hunting[i]?m.position.distanceTo(rig.position):99));
   beatT-=dt;
   if(ac&&near<14&&beatT<0&&dying<0){tone(ac.destination,'sine',70,40,0.14,0.5);tone(ac.destination,'sine',60,35,0.14,0.35,0.18);beatT=0.35+near/20;}
-  if(pondMirror)pondMirror.visible=Math.hypot(rig.position.x+24,rig.position.z+42)<22;
+  if(pondMirror)pondMirror.visible=Math.hypot(rig.position.x+24,rig.position.z+84)<22;
   if(gloss)gloss.visible=rig.position.x>150&&!(vrOn&&slow>4);
   animate(time);
   flashlight(dt,time);
@@ -2043,8 +2260,8 @@ function voicePlace(){
 }
 function voiceEnd(){for(const c of ringing.values())c.close();ringing.clear();for(const pid of [...heard.keys()]){heard.get(pid).c.close();voiceDrop(pid);}}
 function leave(){
-  voiceEnd();
-  clearTimeout(netTimer);clearTimeout(JOIN.timer);if(peer){const p=peer;peer=null;p.destroy();}
+  voiceEnd();relayStop();
+  clearTimeout(netTimer);clearTimeout(JOIN.timer);clearTimeout(JOIN.back);if(peer){const p=peer;peer=null;p.destroy();}
   links.clear();for(const id of [...friends.keys()])drop_(id);
 }
 // being hit by the kick hammer throws you out of the lobby; the ban hammer keeps you out for good
@@ -2072,37 +2289,138 @@ function hammerTick(dt){
     blip(120,0.3,0.3,'square');askFit(me.hammer==='ban'?'BANNED':'KICKED',f.name,3);
   }
 }
-const JOIN={code:'',fails:0,open:false,timer:0,wait:9000,back:20000};
+const JOIN={code:'',fails:0,open:false,timer:0,back:0};
+const FULL='~full',ROOM_MAX=9; // friends besides you
+function inRoom(code,extra=''){JOIN.open=true;JOIN.fails=0;status('In room '+code+extra);}
 function join(code){
   if(me.banned)return status('You are BANNED');
   if(rude(code))return status('That code is not allowed');
-  if(!window.Peer)return status('Online not available here');
-  leave();netRoom=code;status('Connecting...');voiceStart();
-  if(code!==JOIN.code){JOIN.code=code;JOIN.fails=0;}
-  const spare=Math.floor(JOIN.fails/2)%3,room='misty-forest-gorillas-'+code+(spare?'-'+(spare+1):''),opts=window.PEER_OPTS||{};
+  if(/claude/.test(location.hostname))return status('Codes only work in the real game');
+  leave();netRoom=code;isHost=false;JOIN.code=code;JOIN.open=false;status('Connecting...');voiceStart();
+  // the backup route starts by itself if the direct one has not got through in 6 seconds
+  JOIN.back=setTimeout(()=>{if(netRoom===code&&!JOIN.open)relayGuest(code);},window.Peer?6000:50);
+  JOIN.timer=setTimeout(()=>{if(netRoom===code&&!JOIN.open){JOIN.fails++;join(code);}},24000);
+  if(!window.Peer)return;
+  const room='misty-forest-gorillas-'+code,opts=window.PEER_OPTS||{};
   const host=peer=new Peer(room,opts);
-  host.on('open',()=>{if(peer!==host)return;isHost=true;JOIN.open=true;status('In room '+code+(spare?' (spare '+(spare+1)+')':''));
-    if(spare)JOIN.timer=setTimeout(()=>{if(peer===host&&!links.size){JOIN.fails=0;join(code);}},JOIN.back);});
+  host.on('open',()=>{if(peer!==host)return;if(RL.guest)relayStop();isHost=true;inRoom(code);relayHost(code,1);});
   host.on('disconnected',()=>{if(peer===host&&!host.destroyed)host.reconnect();}); // keep the room findable
-  JOIN.open=false;clearTimeout(JOIN.timer);
-  JOIN.timer=setTimeout(()=>{if(netRoom===code&&peer&&!JOIN.open&&!links.size){JOIN.fails++;join(code);}},JOIN.wait);
   host.on('call',voiceAnswer);
-  host.on('connection',c=>{if(links.size<9)wire(c);else c.close();});
+  host.on('connection',c=>{if(links.size<ROOM_MAX)wire(c);else c.on('open',()=>{c.send({id:FULL});window.setTimeout(()=>c.close(),800);});});
   host.on('error',e=>{
     if(peer!==host)return;
-    if(e.type!=='unavailable-id')return status(/claude/.test(location.hostname)?'Codes only work on itch.io':'Could not connect');
-    host.destroy();isHost=false;
-    const me_=peer=new Peer(opts);
-    me_.on('open',()=>{if(peer===me_)wire(me_.connect(room));});
+    if(e.type!=='unavailable-id'){if(!JOIN.open&&!RL.guest){clearTimeout(JOIN.back);relayGuest(code);}return;} // the usual service is out of reach: use the backup
+    host.destroy();
+    const me_=peer=new Peer('mk-'+myId+Math.random().toString(36).slice(2,10),opts); // our own ID, so there is one less thing to fetch
+    me_.on('open',()=>{if(peer===me_&&!JOIN.open)wire(me_.connect(room));});
     me_.on('call',voiceAnswer);
-    me_.on('error',()=>{if(peer===me_)retry();});
+    me_.on('error',()=>{if(peer===me_&&!JOIN.open&&!RL.guest){clearTimeout(JOIN.back);relayGuest(code);}});
   });
 }
-function retry(){JOIN.fails++;status('Reconnecting...');clearTimeout(netTimer);netTimer=setTimeout(()=>join(netRoom),1500+Math.random()*2500);}
+function retry(){if(!netRoom)return;JOIN.fails++;JOIN.open=false;status('Reconnecting...');clearTimeout(netTimer);netTimer=setTimeout(()=>join(netRoom),1500+Math.random()*2500);}
+function roomFull(){const code=netRoom;leave();netRoom='';status('Room '+code+' is full (10 players)');}
+// ---- the backup route: when two players' internet won't let them connect directly, messages go through a free public message service.
+// They are scrambled with the room code first, and the service only sees a jumbled room name. Voices never go this way.
+const RL={ws:null,up:false,room:'',key:null,base:'',host:false,guest:false,prio:0,hid:'',conns:new Map(),timers:[],run:0};
+const RL_URL=window.RELAY_URL||'wss://broker.emqx.io:8084/mqtt',RL_ONCE=/^~(mod|report|ddo|188do|noise|full|hi|ok|bye)$/;
+const u8=t=>new TextEncoder().encode(t),hash=async t=>new Uint8Array(await crypto.subtle.digest('SHA-256',u8(t)));
+function mqttOpen(url,topics,onUp,onMsg,onDown){
+  let ws,buf=new Uint8Array(0),ping=0,dead=false;
+  const str=t=>{const b=u8(t);return [b.length>>8,b.length&255,...b];};
+  const put=(type,parts)=>{
+    if(!ws||ws.readyState!==1)return false;let n=0;for(const q of parts)n+=q.length;
+    const len=[];let k=n;do{len.push(k%128|(k>127?128:0));k=Math.floor(k/128);}while(k);
+    const out=new Uint8Array(1+len.length+n);out[0]=type;out.set(len,1);let at=1+len.length;for(const q of parts){out.set(q,at);at+=q.length;}ws.send(out);return true;
+  };
+  const down=()=>{if(dead)return;dead=true;window.clearInterval(ping);try{ws.close();}catch(e){}onDown();};
+  try{ws=new WebSocket(url,'mqtt');}catch(e){window.setTimeout(down);return {pub:()=>false,close(){dead=true;}};}
+  ws.binaryType='arraybuffer';
+  ws.onopen=()=>put(0x10,[str('MQTT'),[4,2,0,60],str('mr'+myId+Math.random().toString(36).slice(2,7))]);
+  ws.onclose=ws.onerror=down;
+  ws.onmessage=e=>{
+    const more=new Uint8Array(e.data);if(buf.length){const j=new Uint8Array(buf.length+more.length);j.set(buf);j.set(more,buf.length);buf=j;}else buf=more;
+    for(;;){
+      let n=0,m=1,i=1,b;do{if(i>=buf.length)return;b=buf[i++];n+=(b&127)*m;m*=128;}while(b&128&&i<5);
+      if(n>200000)return down();if(buf.length<i+n)return;
+      const type=buf[0]>>4,d=buf.slice(i,i+n);buf=buf.slice(i+n);
+      if(type===2){put(0x82,[[0,1],...topics.flatMap(t=>[str(t),[0]])]);ping=window.setInterval(()=>put(0xc0,[]),25000);}
+      else if(type===9)onUp();
+      else if(type===3){const tl=d[0]*256+d[1];onMsg(new TextDecoder().decode(d.subarray(2,2+tl)),d.slice(2+tl));}
+    }
+  };
+  return {pub:(topic,bytes)=>put(0x30,[str(topic),bytes]),close(){dead=true;window.clearInterval(ping);try{ws.close();}catch(e){}}};
+}
+async function seal(list,key){const iv=crypto.getRandomValues(new Uint8Array(12)),d=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,u8(JSON.stringify(list)))),o=new Uint8Array(12+d.length);o.set(iv);o.set(d,12);return o;}
+async function unseal(b,key){try{const l=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12))));return Array.isArray(l)?l:[];}catch(e){return [];}}
+// one player at the other end, used just like a direct link
+function relayLink(topic){
+  const c={relay:true,open:true,h:{},once:[],last:new Map(),heard:Date.now(),sent:0,
+    on(e,f){c.h[e]=f;},
+    send(d){if(RL_ONCE.test(d.id))c.once.push(d);else c.last.set(d.id+(d.z||''),d);}, // where people are: only the newest matters
+    flush(){const list=[...c.once,...c.last.values()],now=Date.now();if(!list.length&&now-c.sent<2000)return;c.once=[];c.last.clear();c.sent=now;const run=RL.run,key=RL.key;seal(list,key).then(b=>{if(run===RL.run&&RL.ws)RL.ws.pub(topic,b);});},
+    take(list){c.heard=Date.now();for(const d of list)if(d&&typeof d.id==='string'){if(d.id==='~bye')return c.drop();if(c.open&&c.h.data)c.h.data(d);}},
+    drop(){if(!c.open)return;c.open=false;if(c.h.close)c.h.close();},
+    close(){if(!c.open)return;c.once.push({id:'~bye'});c.flush();c.open=false;links.delete(c);}
+  };
+  return c;
+}
+function relayStop(){
+  if(RL.ws){const ws=RL.ws,run=RL.run;for(const c of RL.conns.values()){if(c.open){const t=c.topic;seal([{id:'~bye'}],RL.key).then(b=>ws.pub(t,b));}c.open=false;links.delete(c);}window.setTimeout(()=>ws.close(),400);}
+  RL.ws=null;RL.up=false;RL.host=RL.guest=false;RL.conns.clear();RL.run++;for(const t of RL.timers)window.clearInterval(t);RL.timers=[];
+}
+async function relayKeys(code,run){
+  if(!crypto.subtle)return false;
+  const name=await hash('monkster room '+code),k=await crypto.subtle.importKey('raw',await hash('monkster key '+code),'AES-GCM',false,['encrypt','decrypt']);
+  if(run!==RL.run)return false;RL.key=k;RL.base='monkster-loucahendo/r1/'+[...name.slice(0,12)].map(b=>b.toString(16).padStart(2,'0')).join('');return true;
+}
+const every=(f,ms)=>RL.timers.push(window.setInterval(f,ms));
+function relayPump(){for(const [id,c] of RL.conns){if(!c.open){RL.conns.delete(id);continue;}if(Date.now()-c.heard>9000){RL.conns.delete(id);c.drop();}else c.flush();}}
+// whoever holds the room listens here too, so anyone who can't get through directly still finds it
+async function relayHost(code,prio){
+  if(RL.host)return;if(RL.ws)relayStop();const run=++RL.run;RL.host=true;RL.prio=prio;RL.hid=myId;
+  if(!await relayKeys(code,run))return;const base=RL.base,key=RL.key;
+  const start=()=>{
+    if(run!==RL.run)return;
+    RL.ws=mqttOpen(RL_URL,[base+'/u/+',base+'/h'],()=>{RL.up=true;},async(topic,b)=>{
+      const list=await unseal(b,key);if(run!==RL.run)return;
+      if(topic===base+'/h'){const o=list[0];if(o&&o.id==='~host'&&o.h!==RL.hid&&(o.p>RL.prio||(o.p===RL.prio&&String(o.h)<RL.hid))&&netRoom===code){leave();join(code);}return;} // two holders: the later one joins the other
+      const gid=topic.slice(base.length+3);if(!/^[a-z0-9]{4,12}$/.test(gid)||gid===myId)return;
+      let c=RL.conns.get(gid);
+      if(!c||!c.open){
+        if(!list.some(d=>d&&d.id==='~hi'))return;
+        if(links.size>=ROOM_MAX){seal([{id:FULL}],key).then(q=>RL.ws&&RL.ws.pub(base+'/d/'+gid,q));return;}
+        c=relayLink(base+'/d/'+gid);c.topic=base+'/d/'+gid;RL.conns.set(gid,c);wire(c);if(c.h.open)c.h.open();c.send({id:'~ok'});
+      }else if(list.some(d=>d&&d.id==='~hi'))c.send({id:'~ok'});
+      c.take(list.filter(d=>d&&d.id!=='~hi'));
+    },()=>{RL.up=false;RL.ws=null;if(run===RL.run)window.setTimeout(start,8000);});
+  };
+  start();every(relayPump,110);every(()=>{if(RL.up&&RL.ws)seal([{id:'~host',p:RL.prio,h:RL.hid}],key).then(b=>RL.ws&&run===RL.run&&RL.ws.pub(base+'/h',b));},2500);
+}
+async function relayGuest(code){
+  if(RL.guest||JOIN.open)return;if(RL.ws)relayStop();const run=++RL.run;RL.guest=true;status('Trying the backup route...');
+  if(!await relayKeys(code,run)){if(run===RL.run){RL.guest=false;status('Could not connect');}return;}
+  const base=RL.base,key=RL.key,up=base+'/u/'+myId;let c=null,since=0;
+  RL.ws=mqttOpen(RL_URL,[base+'/d/'+myId],()=>{RL.up=true;since=Date.now();},async(topic,b)=>{
+    const list=await unseal(b,key);if(run!==RL.run)return;
+    if(!c&&list.some(d=>d&&d.id===FULL))return roomFull();
+    if(!c){if(JOIN.open||!list.some(d=>d&&d.id==='~ok'))return;c=relayLink(up);c.topic=up;RL.conns.set('host',c);isHost=false;wire(c);c.h.open();}
+    c.take(list.filter(d=>d&&d.id!=='~ok'));
+  },()=>{RL.up=false;RL.ws=null;if(run!==RL.run)return;RL.guest=false;if(c)c.drop();else if(!JOIN.open)status('Could not connect. Trying again...');});
+  every(relayPump,110);
+  every(()=>{
+    if(!RL.up||c||run!==RL.run)return;
+    if(JOIN.open)return relayStop(); // the direct way got through after all
+    if(Date.now()-since>5500){ // nobody holds this room: hold it yourself
+      relayStop();if(peer){const p=peer;peer=null;p.destroy();}isHost=true;inRoom(code);relayHost(code,0);return;
+    }
+    seal([{id:'~hi'}],key).then(b=>RL.ws&&run===RL.run&&RL.ws.pub(up,b));
+  },700);
+}
 function wire(c){
-  c.on('open',()=>{links.add(c);if(!isHost){JOIN.open=true;JOIN.fails=0;status('In room '+netRoom);}});
+  c.on('open',()=>{if(!isHost&&JOIN.open&&links.size){c.close();return;}if(!isHost&&!c.relay&&RL.guest)relayStop();links.add(c);if(!isHost)inRoom(netRoom,c.relay?' (backup)':'');});
   c.on('data',d=>{
     if(!d||typeof d.id!=='string'||d.id===myId)return;
+    if(d.id===FULL){if(!isHost)roomFull();return;}
     if(d.id==='~mon'){if(!isHost)monHear(d);return;}
     if(d.id==='~noise'){if(isHost&&fin(d.p)&&d.p.length===3)noiseAt(d.p);return;}
     if(d.id==='~mimic'){if(!isHost)mimicHear(d);return;}
@@ -2123,7 +2441,7 @@ function wire(c){
       if(isBlocked(who.uid)){const call=ringing.get(d.pid);if(call){ringing.delete(d.pid);call.close();}}else voiceRing(d.pid);} // your mic never goes to someone you blocked
     if(isHost)for(const o of links)if(o!==c&&o.open)o.send(d);
   });
-  c.on('close',()=>{links.delete(c);if(!isHost&&peer)retry();});
+  c.on('close',()=>{if(!links.delete(c))return;if(!isHost&&(peer||c.relay))retry();});
 }
 function makeFriend(){
   wear(myBody,{});
@@ -2578,10 +2896,10 @@ const GIFTS={};
 const OWNERS=['WFK2J64S','X4PNEU2K'];
 await tick(0.309);me.owner=OWNERS.includes(me.pid)&&!me.noOwner; // taken on and off in the locker
 // who wears the rainbow DEVELOPER badge: nobody yet
-const DEVS=['WFK2J64S','5XTV9EBN','X4PNEU2K','WWW7228N'];
+const DEVS=['WFK2J64S','5XTV9EBN','X4PNEU2K','WWW7228N','6JUU4UCD'];
 me.dev=DEVS.includes(me.pid)&&!me.noDev;
 // who may hold the ban and kick hammers: nobody yet. To lift a ban, put their ID in UNBANNED
-await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick']},UNBANNED=['5XTV9EBN'];
+await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick'],'6JUU4UCD':['kick']},UNBANNED=['5XTV9EBN','WWW7228N'];
 const myHammers=()=>HAMMERS[me.pid]||[];
 // owners can't be hit at all; other hammer holders can only be hit by an owner
 const immune=by=>OWNERS.includes(me.pid)||(myHammers().length>0&&!OWNERS.includes(by));
@@ -3426,7 +3744,7 @@ function mimicSpot(v,far,p){
     else if(z==='mall')v.set(M+between(-6,6),0,between(-12,12));
     else if(z==='tunnel')courseAt(Math.max(1,Math.min(266,courseOf(p.x,p.z).s+between(-18,18))),v);
     else if(z==='house')v.set(between(-4,3.5),0,between(-4,4));
-    else{const zz=Math.max(-90,Math.min(-10,p.z+between(-22,22)));v.set(laneX(zz,Math.floor(Math.random()*3)-1),0,zz);v.y=floorAt(v.x,v.z,0);}
+    else{const zz=Math.max(-190,Math.min(-12,p.z+between(-22,22)));v.set(laneX(zz,Math.floor(Math.random()*3)-1),0,zz);v.y=floorAt(v.x,v.z,0);}
     if(Math.hypot(v.x-p.x,v.z-p.z)>=(z==='house'?2.2:far))break;
   }
   return v;
@@ -3958,7 +4276,7 @@ function backSlide(dt){
 // ---- DREAMCORE: THE VILLAGE ----
 await tick(0.654);const DG=new THREE.Group();scene.add(DG);DG.visible=false;
 await tick(0.655);const D={t:0,eyes:0,pick:[0,11,22],empty:99,send:0,grace:8,kill:-1,killer:0,hold:new THREE.Vector3(),net:null,was:false,dark:false,flash:-1,immune:new Map(),known:new Set()};
-const DOOR_OPEN=1.5,NIGHT=360,BEDS=[],OCC=[],HOUSES=[],DMATS=[];
+const DOOR_OPEN=1.5,NIGHT=4,BEDS=[],OCC=[],HOUSES=[],DMATS=[];
 let gateBars,eyeSky,daySky,nightSky,dreamFlash;
 await tick(0.656);const DEYES=[];
 {
@@ -4388,7 +4706,7 @@ function dreamTick(dt,time){
   const x=p.x+o.x,z=p.z+o.z,night=D.t>=NIGHT+1.5,hunting=D.t>=NIGHT+4;
   if(!D.was){
     D.was=true;D.grace=8;D.last=D.t;
-    askFit('THE VILLAGE',D.t<NIGHT?'FIND 3 EYES BEFORE NIGHT':'IT IS NIGHT. HIDE.',5);
+    askFit('THE VILLAGE',D.t<NIGHT?'FIND 3 EYES. NIGHT IS COMING!':'IT IS NIGHT. HIDE.',5);
   }
   // the moment night falls
   if(D.last<NIGHT&&D.t>=NIGHT){D.flash=0;D.grace=8;[220,233,110,58].forEach((f,i)=>blip(f,2.2,0.12,'sawtooth',i*0.35));}
@@ -4530,8 +4848,8 @@ await tick(0.858);const LAMPS=[];for(let x=-32;x<=32;x+=16)for(let z=-40;z<=40;z
   await tick(0.877);box(100,0.2,100,PX,9.9,0,concrete,6,0x8d9096);
   // walls, each with a coloured band so you know which floor you are on
   await tick(0.878);for(const s of [-1,1]){
-    await tick(0.879);box(0.4,10,100,PX+s*50,5,0,concrete,5,0xb9b8b4);box(100,10,0.4,PX,5,s*50,concrete,5,0xb9b8b4);
-    for(const [y,c] of [[1.25,0xb03028],[6.25,0x2860b0]]){box(0.06,0.35,99.4,PX+s*49.77,y,0,null,1,c);box(99.4,0.35,0.06,PX,y,s*49.77,null,1,c);}
+    await tick(0.879);box(0.4,10,100,PX+s*50,5,0,concrete,5,0xb9b8b4);if(s>0)box(100,10,0.4,PX,5,s*50,concrete,5,0xb9b8b4);else gapWall(PX-50,PX+50,10,0.4,-50,[[PX,1.5]],(w,h,d,x,y,z)=>box(w,h,d,x,y,z,concrete,5,0xb9b8b4));
+    for(const [y,c] of [[1.25,0xb03028],[6.25,0x2860b0]]){box(0.06,0.35,99.4,PX+s*49.77,y,0,null,1,c);if(s>0||y>3)box(99.4,0.35,0.06,PX,y,s*49.77,null,1,c);else for(const e of [-1,1])box(48.2,0.35,0.06,PX+e*25.6,y,s*49.77,null,1,c);}
   }
   await tick(0.880);for(const [y,name,c] of [[2.6,'LEVEL 1','#e2564d'],[7.6,'LEVEL 2','#5b96ea']]){
     await tick(0.881);for(const s of [-1,1])for(const z of [-20,20])parkG.add(sign(name,4,1,'#121315',c,PX+s*49.7,y,z,-s*Math.PI/2));
@@ -4587,7 +4905,7 @@ await tick(0.858);const LAMPS=[];for(let x=-32;x<=32;x+=16)for(let z=-40;z<=40;z
   await tick(0.891);for(const x of [-10,10]){await tick(0.892);for(let z=-49;z<=-38;z+=2.2)box(0.2,1,0.2,PX+x,0.5,z,null,1,0x2fbf66);box(0.12,0.1,11.4,PX+x,0.98,-43.4,null,1,0x6bffac,{glow:true});}
   await tick(0.893);box(20,0.02,0.25,PX,0.04,SAFE-0.8,null,1,0x5cff9a,{glow:true});
   await tick(0.894);parkG.add(sign('SAFE ZONE',5,1,'#06240f','#5cff9a',PX,3.6,-49.7,0));
-  await tick(0.895);portal(PX,-49,0);await tick(0.896);parkG.add(sign('BACK TO SHOP',2.2,0.36,'#1c0d35','#ffffff',PX,2.15,-49,0));
+  await tick(0.895);parkG.add(sign('SHOP',1.9,0.42,'#1c0d35','#ffffff',PX+2.8,1.95,-49.7,0));
   await tick(0.897);for(const {tex,P,U,C} of buckets.values()){
     await tick(0.898);const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
@@ -4603,9 +4921,8 @@ await tick(0.858);const LAMPS=[];for(let x=-32;x<=32;x+=16)for(let z=-40;z<=40;z
   }
   await tick(0.903);const hg=new THREE.BufferGeometry();await tick(0.904);hg.setAttribute('position',new THREE.Float32BufferAttribute(hp,3));await tick(0.905);hg.setAttribute('uv',new THREE.Float32BufferAttribute(hu,2));await tick(0.906);parkG.add(new THREE.Mesh(hg,halo));
   // the way in, at the back of the shop
-  await tick(0.907);const door=portal(M,-15.9,0);await tick(0.908);door.children[0].material=flat(0xff2a2a);
-  await tick(0.909);door.children[1].material=new THREE.MeshBasicMaterial({map:glow('255,40,40'),transparent:true,side:THREE.DoubleSide});
-  await tick(0.910);sign('NEXTBOTS',2.6,0.62,'#140000','#ff2a2a',M,2.4,-15.9,0);
+  sign('NEXTBOTS',2.6,0.62,'#140000','#ff2a2a',M+1,3.4,-16.8,0);
+  await pathway('bots','mall',M+1,-17,-1,8,1,'park',PX,-50);
 }
 // the nextbot faces: each is sculpted as a 3D surface and lit pixel by pixel, so skin, wounds and teeth look solid
 async function botArt(){
@@ -4850,7 +5167,7 @@ function enterPark(){
   if(!zoneFriends(inPark).length)for(const b of BOTS){b.pos.set(PX+b.home[0],b.home[2],b.home[1]);b.goal=[b.pos.x,b.pos.z];b.chase=false;b.slip=0;b.cry=0;}
 }
 await tick(0.913);enterPark();
-const inSafe=(x,z,y)=>y<2&&z<SAFE&&Math.abs(x-PX)<10.5;
+const inSafe=(x,z,y)=>y<2&&z<SAFE&&(z<-50||Math.abs(x-PX)<10.5);
 // where a bot on one floor must head to reach the other, by the nearer ramp
 function viaRamp(b){
   const {x,y,z}=b.pos,side=Math.abs(x-PX-42)<Math.abs(x-PX+42)?42:-42,rx=PX+side,near=Math.abs(x-rx);
@@ -4871,9 +5188,8 @@ function parkTick(dt,time){
   if(here)parkMusic(true,BOTS.some(b=>b.chase),dt);
   const vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0};
   // walls, and the ceiling of each floor
-  const x=Math.max(PX-49.4,Math.min(PX+49.4,p.x+o.x)),z=Math.max(-49.4,Math.min(49.4,p.z+o.z));
+  const x=p.x+o.x,z=p.z+o.z; // (travel keeps you inside the walls and the pathway)
   if(here){
-    p.x=x-o.x;p.z=z-o.z;
     const onRamp=Math.abs(Math.abs(x-PX)-42)<=4&&Math.abs(z)<=20,top=onRamp?8.4:p.y>4.3?8.4:3.3;
     if(p.y>top){p.y=top;vel.y=Math.min(0,vel.y);}
     PARK.t+=dt;PARK.noise-=dt;PARK.call-=dt;
@@ -4986,71 +5302,74 @@ await tick(0.915);{
   };
   await tick(0.932);const solid=(w,h,d,x,y,z)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d));o.position.set(x,y,z);solidMeshes.push(o);};
   await tick(0.933);const block=(w,h,d,x,y,z,tex,size,tint,stand)=>{const g=new THREE.BoxGeometry(w,h,d,Math.ceil(w/3),Math.ceil(h/2),Math.ceil(d/3));g.translate(IX+x,y,z);add(g,tex,size,tint);solid(w,h,d,IX+x,y,z);if(stand)PLATS.push([IX+x-w/2,IX+x+w/2,z-d/2,z+d/2,y+h/2]);};
-  await tick(0.934);const ground=new THREE.PlaneGeometry(40,40,28,28);await tick(0.935);ground.rotateX(-Math.PI/2);await tick(0.936);ground.translate(IX,0,0);await tick(0.938);add(ground,moss,5);
+  await tick(0.934);const ground=new THREE.PlaneGeometry(80,80,56,56);await tick(0.935);ground.rotateX(-Math.PI/2);await tick(0.936);ground.translate(IX,0,0);await tick(0.938);add(ground,moss,5);
   // walls you can climb, with wooden grips up them and a ledge to stand on
   await tick(0.939);for(const s of [-1,1]){
-    await tick(0.940);block(1,9,41,s*20,4.5,0,stone,4);block(41,9,1,0,4.5,s*20,stone,4);
-    block(1.3,0.3,38,s*18.9,6,0,planks,2,0xffffff,true);block(36,0.3,1.3,0,6,s*18.9,planks,2,0xffffff,true);
-    for(let k=-15;k<=15;k+=5)for(let j=0;j<5;j++){const y=0.8+j,a=k+(j%2?0.7:-0.7);block(0.3,0.18,0.9,s*19.4,y,a,planks,1,0xd8b080);block(0.9,0.18,0.3,a,y,s*19.4,planks,1,0xd8b080);}
+    await tick(0.940);block(1,17,81,s*40,8.5,0,stone,4);
+    if(s<0)block(81,17,1,0,8.5,-40,stone,4);else gapWall(-40.5,40.5,17,1,40,[[0,1.5]],(w,h,d,x,y,z)=>block(w,h,d,x,y,z,stone,4));
+    block(1.3,0.3,78,s*38.9,6,0,planks,2,0xffffff,true);block(76,0.3,1.3,0,6,s*38.9,planks,2,0xffffff,true);
+    for(let k=-35;k<=35;k+=7)for(let j=0;j<5;j++){const y=0.8+j,a=k+(j%2?0.7:-0.7);block(0.3,0.18,0.9,s*39.4,y,a,planks,1,0xd8b080);if(s<0||Math.abs(a)>2.4)block(0.9,0.18,0.3,a,y,s*39.4,planks,1,0xd8b080);}
   }
   // the route: stairs up, a platform, left, a platform, jump right, over the bridge to the tree platform
-  await tick(0.941);const H=2.45,keep=[[-2,2,6,19]]; // ground that trees and branches stay out of [x0,x1,z0,z1]
-  await tick(0.942);const deck=(x,z,w=3,d=3)=>{
-    block(w,0.3,d,x,H-0.15,z,planks,2,0xffffff,true);
-    for(const a of [-1,1])for(const b of [-1,1])block(0.25,H-0.3,0.25,x+a*(w/2-0.2),(H-0.3)/2,z+b*(d/2-0.2),bark,1.5);
-    keep.push([x-w/2,x+w/2,z-d/2,z+d/2]);
+  await tick(0.941);const H=2.45,keep=[[-2,2,6,13,-1,4.6],[-3,3,30,40,-1,4.6]]; // ground that trees and branches stay out of [x0,x1,z0,z1], and between which heights
+  await tick(0.942);const deck=(x,z,w=3,d=3,top=H,tree=false)=>{
+    block(w,0.3,d,x,top-0.15,z,planks,2,0xffffff,true);
+    for(const a of [-1,1])for(const b of [-1,1])block(0.28,top-0.3,0.28,x+a*(w/2-0.2),(top-0.3)/2,z+b*(d/2-0.2),bark,1.5);
+    keep.push([x-w/2,x+w/2,z-d/2,z+d/2,tree?top-1:-1,top+2.1]);
   };
   await tick(0.943);for(let i=1;i<=7;i++)block(2.4,0.35*i,0.7,0,0.175*i,11-0.7*(i-0.5),planks,2,i%2?0xffffff:0xd9c3a5,true); // stairs
+  // the main route: every gap is twice as wide as it was
   await tick(0.944);deck(0,4.6);             // top of the stairs
-  await tick(0.945);deck(-4.3,4.6);          // left
-  await tick(0.946);deck(-4.3,0.3);          // jump right
-  await tick(0.947);block(1.3,0.2,7,-4.3,H-0.1,-4.7,planks,1,0xe8c8a0,true);await tick(0.948);keep.push([-4.95,-3.65,-8.2,-1.2]); // the bridge
-  await tick(0.949);for(const a of [-0.62,0.62]){await tick(0.950);block(0.07,0.07,7,-4.3+a,H+0.85,-4.7,bark,1);for(let z=-1.3;z>=-8.2;z-=1.15)block(0.1,0.9,0.1,-4.3+a,H+0.42,z,bark,1);}
-  await tick(0.951);deck(-4.3,-10.45,4.5,4.5); // the tree platform
-  // and more platforms a short jump apart, looping back to the top of the stairs
-  await tick(0.952);deck(0.75,-10.45);await tick(0.953);deck(4.3,-8.3);await tick(0.954);deck(4.3,-4);await tick(0.956);deck(4.3,0.3);await tick(0.957);deck(4.3,4.6);
+  await tick(0.945);deck(-5.6,4.6);          // left
+  await tick(0.946);deck(-5.6,-1);           // jump on
+  await tick(0.947);block(1.3,0.2,10,-5.6,H-0.1,-7.5,planks,1,0xe8c8a0,true);await tick(0.948);keep.push([-6.25,-4.95,-12.5,-2.5,-1,4.6]); // the bridge
+  await tick(0.949);for(const a of [-0.62,0.62]){await tick(0.950);block(0.07,0.07,10,-5.6+a,H+0.85,-7.5,bark,1);for(let z=-2.6;z>=-12.4;z-=1.4)block(0.1,0.9,0.1,-5.6+a,H+0.42,z,bark,1);}
+  await tick(0.951);deck(-5.6,-14.75,4.5,4.5); // the tree platform
+  await tick(0.952);deck(0.75,-14.75);await tick(0.953);deck(5.6,-9.8);await tick(0.954);deck(5.6,-4.2);await tick(0.956);deck(5.6,1.4);
+  // tree houses, far apart round the rest of the map: climb the branches to get up
+  await tick(0.957);const houses=[[-20,-20,5.2],[20,-23,5.6],[25,1,4.4],[-25,3,4.8],[-19,25,5.4],[19,24,5],[0,-31,6.4],[33,-33,7.2],[-33,-34,7],[-34,18,6],[34,16,6.6]];
+  for(const [x,z,top] of houses)deck(x,z,4.6,4.6,top,true);
   // trees: a trunk to climb, branches to swing between, leaves overhead
   await tick(0.958);const near=(x,z,r)=>keep.some(([a,b,c,d])=>x>a-r&&x<b+r&&z>c-r&&z<d+r);
-  await tick(0.959);const spotsT=[[-8.4,-8.8],[-8.5,-12.6],[-6.3,-15],[-2.2,-15.2],[-0.9,-7]]; // round the tree platform
-  await tick(0.960);for(let i=0;i<9;i++)for(let j=0;j<9;j++){
-    const x=-16.4+i*4.1+((i*7+j*3)%5-2)*0.35,z=-16.4+j*4.1+((i*3+j*5)%5-2)*0.35;
-    if(!near(x,z,1.5)&&!spotsT.some(([a,b])=>Math.hypot(x-a,z-b)<3.4))spotsT.push([x,z]);
+  await tick(0.959);const spotsT=[[-10.4,-12.4],[-9.8,-18],[-3.4,-19.6],[-0.6,-9],...houses.map(([x,z])=>[x,z])]; // round the tree platform, and one through every tree house
+  await tick(0.960);for(let i=0;i<10;i++)for(let j=0;j<10;j++){
+    const x=-34.6+i*7.7+((i*7+j*3)%5-2)*0.7,z=-34.6+j*7.7+((i*3+j*5)%5-2)*0.7;
+    if(!near(x,z,1.5)&&!spotsT.some(([a,b])=>Math.hypot(x-a,z-b)<4.6))spotsT.push([x,z]);
   }
   await tick(0.961);spotsT.forEach(([x,z],i)=>{
-    const g=new THREE.CylinderGeometry(0.34,0.52,10,10,6);g.translate(IX+x,5,z);add(g,bark,2);solid(0.8,10,0.8,IX+x,5,z);
+    const g=new THREE.CylinderGeometry(0.38,0.7,20,12,9);g.translate(IX+x,10,z);add(g,bark,2);solid(0.95,20,0.95,IX+x,10,z);
     // limbs on two or three sides at stepping heights
-    for(let k=0;k<4;k++){
-      const dir=(i+k)%4,h=1.6+k*1.35+(i%3)*0.15,len=2.1+((i+k)%3)*0.5,dx=[1,0,-1,0][dir],dz=[0,1,0,-1][dir];
+    for(let k=0;k<8;k++){
+      const dir=(i+k)%4,h=1.6+k*1.35+(i%3)*0.15,len=2.6+((i+k)%3)*0.7,dx=[1,0,-1,0][dir],dz=[0,1,0,-1][dir];
       const cx=x+dx*(len/2+0.3),cz=z+dz*(len/2+0.3),w=dx?len:0.4,d=dz?len:0.4;
-      if(h<4.6&&keep.some(([a,b,c,e])=>cx+w/2>a-0.2&&cx-w/2<b+0.2&&cz+d/2>c-0.2&&cz-d/2<e+0.2))continue; // leave the route clear
-      if(Math.abs(cx)+w/2>19.3||Math.abs(cz)+d/2>19.3)continue;
+      if(keep.some(([a,b,c,e,lo,hi])=>h>lo&&h<hi&&cx+w/2>a-0.2&&cx-w/2<b+0.2&&cz+d/2>c-0.2&&cz-d/2<e+0.2))continue; // leave the route clear
+      if(Math.abs(cx)+w/2>39.3||Math.abs(cz)+d/2>39.3)continue;
       const limb=new THREE.CylinderGeometry(0.12,0.18,len,8,2);limb.rotateZ(Math.PI/2);if(dz)limb.rotateY(Math.PI/2);if(dx<0||dz>0)limb.rotateY(Math.PI);
       limb.translate(IX+cx,h,cz);add(limb,bark,1.5);solid(w,0.3,d,IX+cx,h,cz);PLATS.push([IX+cx-w/2,IX+cx+w/2,cz-d/2,cz+d/2,h+0.15]);
     }
-    for(let k=0;k<13;k++){const q=new THREE.PlaneGeometry(3.4,3.4);q.rotateX((Math.random()-0.5)*1.6);q.rotateY(Math.random()*3.14);q.translate(IX+x+(Math.random()-0.5)*4,7+Math.random()*3.5,z+(Math.random()-0.5)*4);add(q,leaf,0,0xb8d8a8);}
+    for(let k=0;k<17;k++){const q=new THREE.PlaneGeometry(5,5);q.rotateX((Math.random()-0.5)*1.6);q.rotateY(Math.random()*3.14);q.translate(IX+x+(Math.random()-0.5)*5.5,13.5+Math.random()*7,z+(Math.random()-0.5)*5.5);add(q,leaf,0,0xb8d8a8);}
   });
   // grass tufts
   await tick(0.962);const bladeC=document.createElement('canvas');await tick(0.963);bladeC.width=bladeC.height=64;await tick(0.964);{await tick(0.965);const g=bladeC.getContext('2d');await tick(0.966);for(let i=0;i<26;i++){await tick(0.967);g.strokeStyle=['#4d7a35','#66964a','#3a5e2a'][i%3];g.lineWidth=2.5;g.beginPath();g.moveTo(20+Math.random()*24,64);g.quadraticCurveTo(32,30,4+Math.random()*56,8+Math.random()*28);g.stroke();}}
   await tick(0.968);const blade=new THREE.CanvasTexture(bladeC);
-  await tick(0.969);for(let i=0;i<260;i++){await tick(0.970);const x=(Math.random()-0.5)*38,z=(Math.random()-0.5)*38;if(near(x,z,0.2))continue;for(let k=0;k<2;k++){const q=new THREE.PlaneGeometry(0.7,0.5);q.rotateY(k*1.57+i);q.translate(IX+x,0.23,z);add(q,blade,0);}}
+  await tick(0.969);for(let i=0;i<620;i++){await tick(0.970);const x=(Math.random()-0.5)*78,z=(Math.random()-0.5)*78;if(near(x,z,0.2))continue;for(let k=0;k<2;k++){const q=new THREE.PlaneGeometry(0.7,0.5);q.rotateY(k*1.57+i);q.translate(IX+x,0.23,z);add(q,blade,0);}}
   // rocks and lanterns
-  await tick(0.971);for(const [x,z,r] of [[-16,2,1.2],[12,3,0.9],[11,-15,1.1],[16,-6,1.2],[8,16,0.8],[-13,-16,1]]){await tick(0.972);const g=new THREE.DodecahedronGeometry(r,1);g.translate(IX+x,r*0.5,z);add(g,stone,2,0xb8c0b0);solid(r*1.5,r*1.2,r*1.5,IX+x,r*0.6,z);PLATS.push([IX+x-r*0.7,IX+x+r*0.7,z-r*0.7,z+r*0.7,r*1.2]);}
+  await tick(0.971);for(const [x,z,r] of [[-14,9,1.2],[14,7,0.9],[13,-16,1.1],[31,-13,1.3],[9,18,0.8],[-15,-28,1.2],[-29,-9,1.3],[12,33,1],[-10,33,1.1],[36,30,1.2]]){await tick(0.972);const g=new THREE.DodecahedronGeometry(r,1);g.translate(IX+x,r*0.5,z);add(g,stone,2,0xb8c0b0);solid(r*1.5,r*1.2,r*1.5,IX+x,r*0.6,z);PLATS.push([IX+x-r*0.7,IX+x+r*0.7,z-r*0.7,z+r*0.7,r*1.2]);}
   await tick(0.974);for(const [tex,{P,U,C}] of buckets){
     await tick(0.975);const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeBoundingSphere();
     infG.add(new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:tex,vertexColors:true,fog:false,alphaTest:tex===leaf||tex===blade?0.5:0,side:tex===leaf||tex===blade?THREE.DoubleSide:THREE.FrontSide})));
   }
   await tick(0.976);const halo=new THREE.SpriteMaterial({map:glow('255,170,70'),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:false});
-  await tick(0.977);for(const [x,y,z] of [[1.3,3.6,6],[-5.7,3.6,6],[-5.7,3.6,-1],[-6.4,3.8,-12.5],[-2.2,3.8,-12.5],[5.6,3.6,-4],[-17,3,-17],[17,3,-17],[-17,3,17],[17,3,17]]){
+  await tick(0.977);for(const [x,y,z] of [[1.3,3.6,6],[-7,3.6,6],[-7,3.6,-2.3],[-7.7,3.8,-12.7],[-3.5,3.8,-12.7],[7,3.6,-4.2],[-35,3,-24],[36,3,-20],[-35,3,33],[36,3,24],...houses.map(([x,z,t])=>[x+2,t+1.2,z+2])]){
     await tick(0.978);const l=new THREE.Sprite(halo);l.position.set(IX+x,y,z);l.scale.set(2.2,2.2,1);infG.add(l);
     const c=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.34,0.24),new THREE.MeshBasicMaterial({color:0xffc869,fog:false}));c.position.copy(l.position);infG.add(c);
   }
-  await tick(0.979);const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('220,235,255'),transparent:true,depthWrite:false,fog:false}));await tick(0.980);moon.position.set(IX-12,24,-30);await tick(0.981);moon.scale.set(14,14,1);await tick(0.982);infG.add(moon);
+  await tick(0.979);const moon=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('220,235,255'),transparent:true,depthWrite:false,fog:false}));await tick(0.980);moon.position.set(IX-24,46,-62);await tick(0.981);moon.scale.set(26,26,1);await tick(0.982);infG.add(moon);
   // the leaderboard, on two walls
-  await tick(0.983);for(const [z,ry,y] of [[-19.2,0,3.8],[19.2,Math.PI,3.8]]){await tick(0.984);const b=panel(6,4,900,600);b.m.position.set(IX+(z>0?-10:0),y,z);b.m.rotation.y=ry;b.m.material.fog=false;infG.add(b.m);boards.push(b);}
-  await tick(0.985);portal(IX,18,0);await tick(0.986);infG.add(sign('BACK TO SHOP',2.2,0.36,'#1c0d35','#ffffff',IX,2.15,18,0));
-  await tick(0.987);const door=portal(M-4,-15.9,0);await tick(0.988);door.children[0].material=flat(0x39ff6a);
-  await tick(0.989);door.children[1].material=new THREE.MeshBasicMaterial({map:glow('60,255,100'),transparent:true,side:THREE.DoubleSide});
-  await tick(0.990);sign('INFECTION',2.6,0.62,'#001403','#39ff6a',M-4,2.4,-15.9,0);
+  await tick(0.983);for(const [z,ry,y] of [[-39.2,0,3.8],[39.2,Math.PI,3.8]]){await tick(0.984);const b=panel(6,4,900,600);b.m.position.set(IX+(z>0?-10:0),y,z);b.m.rotation.y=ry;b.m.material.fog=false;infG.add(b.m);boards.push(b);}
+  infG.add(sign('SHOP',1.9,0.42,'#1c0d35','#ffffff',IX+2.9,1.9,39.4,Math.PI));
+  await tick(0.989);sign('INFECTION',2.6,0.62,'#001403','#39ff6a',M-5,3.4,-16.8,0);
+  await pathway('infection','mall',M-5,-17,-1,-8,-1,'arena',IX,40);
 }
 function drawBoard(){
   const left=Math.max(0,Math.ceil(INF.t)),line=INF.state==='count'?'Next round in '+left:INF.state==='play'?'Infected: '+INF.out.size+' of '+(INF.n||INF.out.size):INF.state==='over'?'ROUND OVER - EVERYONE TAGGED':'Need '+NEED+' players to start ('+(INF.n||0)+'/'+NEED+')';
@@ -5115,8 +5434,7 @@ function gameTick(dt){
   infG.visible=here;
   if(isHost||!links.size)gameRun(dt);
   if(here){
-    const x=Math.max(IX-19.1,Math.min(IX+19.1,p.x+o.x)),z=Math.max(-19.1,Math.min(19.1,p.z+o.z));p.x=x-o.x;p.z=z-o.z;
-    if(p.y>8.5){p.y=8.5;vel.y=Math.min(0,vel.y);}
+    if(p.y>16){p.y=16;vel.y=Math.min(0,vel.y);} // (travel keeps you inside the walls and the pathway)
     drawBoard();
     if(INF.greet&&INF.state==='wait'&&INF.n){INF.greet=false;askFit('WAITING FOR PLAYERS',INF.n+' of '+NEED+' are here',4);}
   }
@@ -5146,6 +5464,25 @@ function lockerTick(){
     if(on&&!paw[k][i])press({x:q.x/w+0.5,y:q.y/t+0.5});paw[k][i]=on;
   }));
 }
+// ---- up to 120 frames a second: it starts at the fastest your headset has, and if the scene is too heavy it first softens the
+// very edges of your view, then steps down to the next steady speed. It tries the faster one again later.
+const RATE={s:null,list:[],i:0,layer:null,fov:0.3,n:0,t:0,bad:0,good:0,wait:45,since:0,
+  start(s){this.s=s;this.list=s.updateTargetFrameRate&&s.supportedFrameRates?Array.from(s.supportedFrameRates).filter(r=>r<=120.5).sort((a,b)=>b-a):[];this.i=0;this.n=this.t=this.bad=this.good=0;this.wait=45;this.set();},
+  set(){const r=this.list[this.i];this.since=0;if(r)this.s.updateTargetFrameRate(r).catch(()=>{});},
+  blur(v){this.fov=v;if(this.layer)try{this.layer.fixedFoveation=v;}catch(e){}},
+  tick(dt){
+    if(!this.s||!renderer.xr.isPresenting)return;
+    this.n++;this.t+=dt;this.since+=dt;if(this.t<1)return;
+    const fps=this.n/this.t,want=this.list[this.i]||this.s.frameRate||72;this.n=this.t=0;if(this.since<4)return;
+    if(fps<want*0.86){this.bad++;this.good=0;}else{this.good++;this.bad=Math.max(0,this.bad-1);}
+    if(this.bad>=3){
+      this.bad=0;
+      if(this.fov<0.95)this.blur(Math.min(1,this.fov+0.35));
+      else if(this.i<this.list.length-1&&this.list[this.i+1]>=72){this.i++;this.set();this.wait=Math.min(600,this.wait*2);}
+    }else if(this.good>=this.wait&&this.i>0){this.good=0;this.i--;this.set();}
+    else if(this.good%20===19&&this.i===0&&this.fov>0.35)this.blur(Math.max(0.3,this.fov-0.2));
+  }
+};
 await tick(0.993);const vr=document.getElementById('vr');
 // the button is always there, and says why if VR cannot start
 const tell=t=>{document.getElementById('msg').textContent=t;};
@@ -5155,18 +5492,15 @@ vr.onclick=async()=>{
   let ok=false;try{ok=await navigator.xr.isSessionSupported('immersive-vr');}catch(e){return tell('This page is blocking VR ('+e.name+'). Send this message to the game maker.');}
   if(!ok)return tell('This device cannot do VR. Open the game on a Quest headset in the Meta Quest Browser.');
   if(!voice&&micOK)voiceStart(); // already allowed, so no box pops up
-  tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(1.0);
+  tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(/Quest 2/i.test(navigator.userAgent)?1.2:1.35); // sharper than the headset's own setting
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
-    if(s.updateTargetFrameRate&&s.supportedFrameRates){
-      const rates=Array.from(s.supportedFrameRates),rate=rates.includes(90)?90:Math.max(...rates.filter(r=>r<=90));
-      s.updateTargetFrameRate(rate).catch(()=>{});
-    }
+    RATE.start(s);
     camera.position.y=0;camera.rotation.set(0,0,0);rig.rotation.y=0;
     renderer.xr.setReferenceSpaceType('local-floor');
     s.addEventListener('end',()=>{if(fitSign)fitSign.m.visible=false;camera.position.set(0,1.6,0);rig.position.y=0;rig.rotation.y=0;body.position.y=0;drop=0;frames=0;vel.set(0,0,0);hands.forEach(h=>h.anchor=null);});
     await renderer.xr.setSession(s);
-    const layer=s.renderState.baseLayer;if(layer&&layer.fixedFoveation!==undefined&&layer.fixedFoveation!==null)layer.fixedFoveation=0.6;
+    const layer=s.renderState.baseLayer;RATE.layer=layer&&layer.fixedFoveation!==undefined&&layer.fixedFoveation!==null?layer:null;RATE.blur(0.3);
   }catch(e){tell('VR did not start: '+e.name+' - '+e.message)}
 };
 
@@ -5185,7 +5519,7 @@ function sharpness(){
 let warm=3,micOK=false;
 await tick(true);await tick(0.995);scene.updateMatrixWorld();await tick(true);prepare();await tick(0.996);await tick(true);addMirror();READY=true;
 await tick(0.997);renderer.setAnimationLoop(()=>{
-  const dt=Math.min(clock.getDelta(),0.05),time=clock.elapsedTime;
+  const real=clock.getDelta(),dt=Math.min(real,0.05),time=clock.elapsedTime;fpsTick();RATE.tick(real);
   if(!renderer.xr.isPresenting)camera.rotation.set(pitch,yaw,0,'YXZ');
   prepare();addMirror();
   if(dying<0&&renderer.xr.isPresenting){sticks(dt);swing(dt||0.008);}
@@ -5193,8 +5527,8 @@ await tick(0.997);renderer.setAnimationLoop(()=>{
     camera.getWorldDirection(dir);dir.y=0;dir.normalize();
     const ahead=(walking?1:0)-move.b,strafe=move.r-move.l,step=(rig.position.x<-300&&rig.position.x>-700?7.2:6.5)*dt/(Math.hypot(ahead,strafe)||1);
     rig.position.x+=(dir.x*ahead-dir.z*strafe)*step;
-    rig.position.z=Math.max(rig.position.x>1200?-280:-130,Math.min(150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
-    if(rig.position.x<150&&rig.position.x>-300&&rig.position.y>-10)rig.position.x=Math.max(-45,Math.min(45,rig.position.x));
+    rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
+    if(rig.position.x<150&&rig.position.x>-300&&rig.position.y>-10)rig.position.x=Math.max(-76,Math.min(76,rig.position.x));
     if(inside(rig.position))rig.position.x=Math.max(-5.2,Math.min(4.7,rig.position.x));
     else if(rig.position.y>-10)for(const [x,z,,s] of spots){
       const dx=rig.position.x-x,dz=rig.position.z-z,min=s+0.2;
