@@ -2575,13 +2575,13 @@ await tick(0.308);me.tokens=Math.max(0,Math.floor(+me.tokens)||0);
 // cosmetics given to particular players: 'THEIR ID':['crown','santa']
 const GIFTS={};
 // whose head wears the rainbow OWNER badge: nobody yet
-const OWNERS=['WFK2J64S'];
+const OWNERS=['WFK2J64S','X4PNEU2K'];
 await tick(0.309);me.owner=OWNERS.includes(me.pid)&&!me.noOwner; // taken on and off in the locker
 // who wears the rainbow DEVELOPER badge: nobody yet
-const DEVS=['WFK2J64S','5XTV9EBN'];
+const DEVS=['WFK2J64S','5XTV9EBN','X4PNEU2K','WWW7228N'];
 me.dev=DEVS.includes(me.pid)&&!me.noDev;
 // who may hold the ban and kick hammers: nobody yet. To lift a ban, put their ID in UNBANNED
-await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],'5XTV9EBN':['kick']},UNBANNED=['5XTV9EBN'];
+await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick']},UNBANNED=['5XTV9EBN'];
 const myHammers=()=>HAMMERS[me.pid]||[];
 // owners can't be hit at all; other hammer holders can only be hit by an owner
 const immune=by=>OWNERS.includes(me.pid)||(myHammers().length>0&&!OWNERS.includes(by));
