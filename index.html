@@ -78,6 +78,27 @@ const setInterval=(f,t)=>window.setInterval(()=>{if(READY)f();},t);
 const setTimeout=(f,t)=>window.setTimeout(function go(){if(READY)f();else window.setTimeout(go,200);},t);
 try{
 await tick(0.000);const fogColor=0x050b11;
+// ---- the Gorilla Tag look: plain matt surfaces with chunky pixels. No shine and no bumps to work out, so it runs faster too ----
+THREE.ShaderChunk.lights_phong_pars_fragment=THREE.ShaderChunk.lights_phong_pars_fragment.replace(/reflectedLight\.directSpecular[^;]*;/,'');
+function pixelLook(){
+  const seen=new Set(),mats=new Set();
+  scene.traverse(o=>{for(const m of [].concat(o.material||[]))mats.add(m);});
+  for(const m of mats){
+    if(m.bumpMap){m.bumpMap=null;m.needsUpdate=true;}
+    const t=m.map,img=t&&t.image;
+    if(!img||seen.has(t)||!img.getContext||t.wrapS!==THREE.RepeatWrapping||m.transparent||m.alphaTest)continue; // signs, faces and pictures stay sharp
+    seen.add(t);
+    const big=Math.max(img.width,img.height);if(big<=PIXELS)continue;
+    const w=Math.max(8,Math.round(img.width*PIXELS/big)),h=Math.max(8,Math.round(img.height*PIXELS/big));
+    // halve it step by step so every pixel is a true average, then lift the contrast that averaging takes away
+    let a=img;while(a.width>w*2&&a.height>h*2){const b=document.createElement('canvas');b.width=a.width>>1;b.height=a.height>>1;b.getContext('2d').drawImage(a,0,0,b.width,b.height);a=b;}
+    const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(a,0,0,w,h);
+    const d=g.getImageData(0,0,w,h),p=d.data,avg=[0,0,0];for(let i=0;i<p.length;i++)if(i%4<3)avg[i%4]+=p[i]*4/p.length;
+    for(let i=0;i<p.length;i++)if(i%4<3)p[i]=avg[i%4]+(p[i]-avg[i%4])*1.5;
+    g.putImageData(d,0,0);t.image=c;t.magFilter=THREE.NearestFilter;t.anisotropy=1;t.needsUpdate=true;
+  }
+}
+const PIXELS=128;
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
 await tick(0.001);renderer.setSize(innerWidth,innerHeight);
@@ -442,6 +463,29 @@ function crawler(){
   }
   return g;
 }
+function glueDeep(g){ // the same, for bodies with joints inside joints
+  const homes_=[];g.traverse(o=>{if(!o.isMesh&&!o.isSprite)homes_.push(o);});
+  for(const at of homes_){
+    const sets=new Map(),go=(m,mat4)=>{m.updateMatrix();const k=mat4.clone().multiply(m.matrix);if(!sets.has(m.material))sets.set(m.material,[]);sets.get(m.material).push([m,k]);for(const c of m.children)go(c,k);};
+    const tops=at.children.filter(m=>m.isMesh&&m.visible&&!m.material.transparent);for(const m of tops){go(m,new THREE.Matrix4());at.remove(m);}
+    for(const [mat,list] of sets){
+      const A={position:[],normal:[],uv:[]};if(mat.vertexColors)A.color=[];
+      for(const [m,k] of list){const q=(m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone()).applyMatrix4(k);for(const n in A)for(const v of q.attributes[n].array)A[n].push(v);}
+      const q=new THREE.BufferGeometry();for(const n in A)q.setAttribute(n,new THREE.Float32BufferAttribute(A[n],n==='uv'?2:3));at.add(new THREE.Mesh(q,mat));
+    }
+  }
+}
+function glue(g){ // every claw and tooth was drawn by itself: join the ones that move together
+  for(const at of [g,...g.children.filter(c=>c.isGroup)]){
+    const sets=new Map();
+    for(const m of at.children)if(m.isMesh&&m.visible&&!m.children.length&&!m.material.transparent){if(!sets.has(m.material))sets.set(m.material,[]);sets.get(m.material).push(m);}
+    for(const [mat,list] of sets){
+      if(list.length<2)continue;const A={position:[],normal:[],uv:[]};if(mat.vertexColors)A.color=[];
+      for(const m of list){m.updateMatrix();const q=(m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone()).applyMatrix4(m.matrix);for(const n in A)for(const v of q.attributes[n].array)A[n].push(v);at.remove(m);}
+      const q=new THREE.BufferGeometry();for(const n in A)q.setAttribute(n,new THREE.Float32BufferAttribute(A[n],n==='uv'?2:3));at.add(new THREE.Mesh(q,mat));
+    }
+  }
+}
 const monsters=[[demon,-48,0],[crawler,-130,-14]].map(([make,z,off])=>{
   const g=make();rigLimbs(g);const x=pathX(z)+off;g.position.set(x,groundY0(x,z),z);scene.add(g);return g;
 });
@@ -473,7 +517,19 @@ function newTour(m){ // pick somewhere far off, away from the other monster, and
   m.userData.end=webPts[k];const way=[];while(k!==at){way.unshift(webPts[k]);k=from[k];}way.unshift(webPts[at]);return way;
 }
 // ---- one set of monsters for everyone in the room: the host moves them, everyone else sees the same ones ----
-await tick(0.051);const leader=()=>isHost||!links.size;
+await tick(0.051);// who moves the monsters for everybody: whoever holds the room, as long as their game is running. If they take the headset off or open a menu,
+// the next player takes over straight away, and hands back when they return. Everyone works out the same answer.
+const HUB={lead:true,id:'',seen:0,awake:false,frame:0,woke:-9999,tick:0};
+const running=()=>performance.now()-HUB.frame<900;
+function bossId(){
+  if(!links.size)return myId;const now=performance.now();
+  if(isHost){if(running()&&now-HUB.woke>1500)return myId;}
+  else if(!HUB.seen||HUB.awake&&now-HUB.seen<3000)return HUB.id||'host';
+  const l=[...friends].filter(([id,f])=>f.at&&now-f.at<1500&&(isHost||id!==HUB.id)).map(([id])=>id);
+  if(!isHost&&running())l.push(myId);
+  return l.length?l.sort()[0]:isHost?myId:HUB.id;
+}
+const leader=()=>bossId()===myId;
 let safeUntil=0; // a few seconds' peace after you appear, so a shared monster can't camp the start
 const shielded=()=>netClock<safeUntil;
 await tick(0.052);const shield=()=>{safeUntil=links.size?netClock+5:0;};
@@ -1154,7 +1210,7 @@ function climbable(pt){
 // The movement settings and method are Gorilla Tag's own, from the locomotion code its makers share:
 // github.com/Another-Axiom/GorillaLocomotion, MIT License, Copyright (c) 2021 Another-Axiom.
 // Permission is granted, free of charge, to use, copy, modify, publish and sell copies, provided this notice is kept. It comes with no warranty of any kind.
-const GT={limit:0.4,jump:1.1,top:6.5,frames:8/72,reach:1.5,unstick:1,slip:0.001,slipBoth:0.03,gravity:9.81,friction:0.6};
+const GT={limit:0.4,jump:1.1,top:6.5,frames:8/72,reach:1.5,unstick:1,slip:0.001,slipBoth:0.03,gravity:9.81,friction:0.6,fastTop:8.5,fastJump:1.3};
 const trail={last:null}; // how your body has really moved over the last 8 frames is kept in history
 function trailAdd(p,dt){
   if(trail.last){const v=p.clone().sub(trail.last);if(v.length()<Math.max(0.6,dt*25)){v.dt=dt;history.push(v);}else history.length=0;}
@@ -1195,8 +1251,8 @@ function swing(dt){
     if(armsHold&&++armsHold>10&&!resting)armsHold=0;
   }else if(n){
     push.divideScalar(both?2:n);rig.position.add(push);
-    trailAdd(rig.position,dt);trailSpeed(vel);const fast=vel.length(),boost=rig.position.x<-300&&rig.position.x>-700?0.7:0; // 0.7 m/s quicker in the car park
-    if(fast>GT.limit)vel.multiplyScalar(Math.min(GT.jump*fast+boost,GT.top+boost)/fast);else vel.set(0,0,0);
+    trailAdd(rig.position,dt);trailSpeed(vel);const fast=vel.length(),boost=speedBoost();
+    if(fast>GT.limit)vel.multiplyScalar(Math.min((GT.jump+(GT.fastJump-GT.jump)*boost)*fast,GT.top+(GT.fastTop-GT.top)*boost)/fast);else vel.set(0,0,0);
   }else{
     vel.y-=GT.gravity*dt;rig.position.addScaledVector(vel,dt);trailAdd(rig.position,dt);
   }
@@ -1723,8 +1779,8 @@ function prepare(){
   for(let i=0;i<4;i++){const l=new THREE.PointLight();scene.add(l);pool.push(l);}
   pool.srcs=srcs;
   // keep floors and walls crisp when seen at a slant
-  const sharp=renderer.capabilities.getMaxAnisotropy();
-  scene.traverse(o=>{for(const m of [].concat(o.material||[]))for(const t of [m.map,m.bumpMap])if(t&&t.image&&t.anisotropy<sharp){t.anisotropy=sharp;t.needsUpdate=true;}});
+  [...monsters,flicker].forEach(glue);[gateBars,...beasts.map(b=>b.g)].forEach(glueDeep);pixelLook();const sharp=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  scene.traverse(o=>{for(const m of [].concat(o.material||[]))for(const t of [m.map,m.bumpMap])if(t&&t.image&&t.magFilter!==THREE.NearestFilter&&t.anisotropy<sharp){t.anisotropy=sharp;t.needsUpdate=true;}});
   batch();
 }
 // glue still objects that share a look into one piece per patch of ground, so there is far less to draw
@@ -1750,7 +1806,7 @@ function batch(){
     if(!o.isMesh||!o.visible||keep.has(o)||o.children.length||o.renderOrder||Array.isArray(o.material))continue;
     const m=o.material,g=o.geometry;
     if(m.transparent||!(o.userData.split||/^(Box|Cylinder|Cone|Sphere|Torus)(Buffer)?Geometry$/.test(g.type)))continue;
-    const key=[zone,Math.floor(p.x/14),Math.floor(p.z/14),m.type,m.color&&m.color.getHex(),m.emissive&&m.emissive.getHex(),id(m.map),id(m.bumpMap),m.side,m.fog,m.shininess,m.specular&&m.specular.getHex(),m.vertexColors,m.isShaderMaterial&&m.uuid].join();
+    const cell=zone==='back'?34:zone==='mall'?30:14,key=[zone,Math.floor(p.x/cell),Math.floor(p.z/cell),m.type,m.color&&m.color.getHex(),m.emissive&&m.emissive.getHex(),id(m.map),id(m.bumpMap),m.side,m.fog,m.shininess,m.specular&&m.specular.getHex(),m.vertexColors,m.isShaderMaterial&&m.uuid].join();
     if(!groups.has(key))groups.set(key,{m,zone,list:[]});
     groups.get(key).list.push(o);
   }
@@ -2400,6 +2456,7 @@ function join(code){
   host.on('connection',c=>{if(links.size<ROOM_MAX)wire(c);else c.on('open',()=>{c.send({id:FULL});window.setTimeout(()=>c.close(),800);});});
   host.on('error',e=>{
     if(peer!==host)return;
+    if(JOIN.open&&isHost&&e.type==='unavailable-id'){leave();join(code);return;} // someone else took over the room while you were away: join them
     if(e.type!=='unavailable-id'){if(!JOIN.open&&!RL.guest){clearTimeout(JOIN.back);relayGuest(code);}return;} // the usual service is out of reach: use the backup
     host.destroy();
     const me_=peer=new Peer('mk-'+myId+Math.random().toString(36).slice(2,10),opts); // our own ID, so there is one less thing to fetch
@@ -2408,6 +2465,14 @@ function join(code){
     me_.on('error',()=>{if(peer===me_&&!JOIN.open&&!RL.guest){clearTimeout(JOIN.back);relayGuest(code);}});
   });
 }
+// keeps going when the picture is paused, so the others know you're away
+window.setInterval(()=>{
+  const now=performance.now(),slept=HUB.tick&&now-HUB.tick>6000;HUB.tick=now;
+  if(!netRoom||!links.size)return;
+  if(slept){if(isHost){const code=netRoom;leave();join(code);}else for(const c of links)c.at=now;return;} // the whole game was asleep: come back in fresh
+  if(isHost){const m={id:'~beat',h:myId,a:running()&&now-HUB.woke>1200?1:0};for(const c of links)if(c.open)c.send(m);}
+  else if(HUB.seen)for(const c of links)if(!c.relay&&now-c.at>7000){links.delete(c);try{c.close();}catch(e){}retry();break;} // the room's holder has gone completely quiet
+},700);
 function retry(){if(!netRoom)return;JOIN.fails++;JOIN.open=false;status('Reconnecting...');clearTimeout(netTimer);netTimer=setTimeout(()=>join(netRoom),1500+Math.random()*2500);}
 function roomFull(){const code=netRoom;leave();netRoom='';status('Room '+code+' is full (10 players)');}
 // ---- the backup route: when two players' internet won't let them connect directly, messages go through a free public message service.
@@ -2508,21 +2573,18 @@ async function relayGuest(code){
   },700);
 }
 function wire(c){
-  c.on('open',()=>{if(!isHost&&JOIN.open&&links.size){c.close();return;}if(!isHost&&!c.relay&&RL.guest)relayStop();links.add(c);if(!isHost)inRoom(netRoom,c.relay?' (backup)':'');});
+  c.on('open',()=>{if(!isHost&&JOIN.open&&links.size){c.close();return;}c.at=performance.now();if(!isHost){HUB.id='';HUB.seen=0;HUB.awake=false;}if(!isHost&&!c.relay&&RL.guest)relayStop();links.add(c);if(!isHost)inRoom(netRoom,c.relay?' (backup)':'');});
   c.on('data',d=>{
     if(!d||typeof d.id!=='string'||d.id===myId)return;
     if(d.id===FULL){if(!isHost)roomFull();return;}
-    if(d.id==='~mon'){if(!isHost)monHear(d);return;}
-    if(d.id==='~noise'){if(isHost&&fin(d.p)&&d.p.length===3)noiseAt(d.p);return;}
-    if(d.id==='~mimic'){if(!isHost)mimicHear(d);return;}
-    if(d.id==='~game'){if(!isHost)gameHear(d);return;}
-    if(d.id==='~m4'){if(!isHost)m4Hear(d);return;}
-    if(d.id==='~d'){if(!isHost)dHear(d);return;}
-    if(d.id==='~ddo'){if(isHost)dDo(d.a);return;}
-    if(d.id==='~188'){if(!isHost)k188Hear(d);return;}
-    if(d.id==='~188do'){if(isHost)k188Do(d.a);return;}
-    if(d.id==='~v'){if(!isHost)ventHear(d);return;}
-    if(d.id==='~vdo'){if(isHost)ventDo(d.a);return;}
+    c.at=performance.now();
+    if(d.id==='~beat'){if(!isHost){HUB.id=String(d.h);HUB.awake=!!d.a;HUB.seen=c.at;}return;}
+    const tale={'~mon':monHear,'~mimic':mimicHear,'~game':gameHear,'~m4':m4Hear,'~d':dHear,'~188':k188Hear,'~v':ventHear}[d.id],wish={'~noise':()=>{if(fin(d.p)&&d.p.length===3)noiseAt(d.p);},'~ddo':()=>dDo(d.a),'~188do':()=>k188Do(d.a),'~vdo':()=>ventDo(d.a)}[d.id];
+    if(tale||wish){
+      if(isHost)for(const o of links)if(o!==c&&o.open)o.send(d); // pass it on
+      if(tale){if(!leader())tale(d);}else if(leader())wish();
+      return;
+    }
     if(d.id==='~report'){reportHeard(d);if(isHost)for(const o of links)if(o!==c&&o.open)o.send(d);return;}
     if(d.id==='~mod'){ // a hammer landed
       if(!Object.prototype.hasOwnProperty.call(HAMMERS,d.u)||!HAMMERS[d.u].includes(d.act))return;
@@ -2572,7 +2634,7 @@ function receive(d){
   const col=colours[d.c]||colours[0];f.hideF.color.setHex(col[1]);f.skinF.color.setHex(col[1]).lerp(new THREE.Color(0x8a8f99),0.4);
   f.uid=String(d.u||'').slice(0,8);if(f.uid&&!isBlocked(f.uid))MOD2.met.set(f.uid,plain(name));
   if(!fresh&&f.target&&!isBlocked(f.uid))punched(f.target,d,netClock-f.seen);
-  f.target=d;f.seen=netClock;f.tokens=Math.max(0,Math.min(999999,Math.floor(+d.k)||0));
+  f.target=d;f.seen=netClock;f.at=performance.now();f.tokens=Math.max(0,Math.min(999999,Math.floor(+d.k)||0));
   const look=lookFrom(Array.isArray(d.o)?d.o:[]);
   const key=JSON.stringify(look);if(key!==f.look){f.look=key;wear(f.body,look);}
   if(fresh)moveFriend(f,1);
@@ -3594,13 +3656,13 @@ function k188Do(a){ // one key and one hatch for the whole server
   if(a==='key'&&!K188.got)K188.got=true;
   if(a==='open'&&K188.got)K188.open=true;
 }
-const k188Ask=a=>{if(isHost||!links.size)k188Do(a);else for(const c of links)if(c.open)c.send({id:'~188do',a});};
+const k188Ask=a=>{if(leader())k188Do(a);else for(const c of links)if(c.open)c.send({id:'~188do',a});};
 function k188Hear(d){if(Number.isInteger(d.r)&&d.r>=0&&d.r<48){K188.room=d.r;K188.got=!!d.g;K188.open=!!d.o;}}
 function tick188(dt,time){
   const p=rig.position,here=p.x>700&&p.x<1200,vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0};
   G188.visible=here;hemi.intensity=here?0.45:0.26;
   if(here&&tvTex188){tvTex188.offset.set(Math.random(),Math.random());}
-  if(isHost||!links.size){ // the host looks after the key
+  if(leader()){ // the host looks after the key
     let someone=here;for(const f of friends.values())if(f.bodyF.position.x>700&&f.bodyF.position.x<1200)someone=true;
     K188.empty=someone?0:K188.empty+dt;
     if(K188.empty>10&&(K188.got||K188.open)){K188.got=K188.open=false;K188.room=Math.floor(Math.random()*48);}
@@ -3792,7 +3854,7 @@ function m4Tick(dt,time){
   const p=rig.position,here=p.x>700&&p.x<1200,vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0},me_={id:myId,x:p.x+o.x,y:p.y,z:p.z+o.z};
   if(here)M4.grace-=dt;else{M4.grace=8;M4.kill=-1;M4.g.visible=true;}
   if(!here){m4Sound(false);}
-  if(isHost||!links.size){ // one monster for the server, moved by the host
+  if(leader()){ // one monster for the server, moved by the host
     const all=[];if(here&&M4.grace<=0&&!K188.down&&M4.kill<0)all.push(me_);
     let someone=here;
     for(const [id,f] of friends){const q=f.target&&f.target.p;if(q&&q[0]>700&&q[0]<1200){someone=true;if(!M4.immune.has(id)&&M4.empty===false&&!M4.known?.has(id)){M4.immune.set(id,netClock+8);}(M4.known=M4.known||new Set()).add(id);all.push({id,x:q[0],y:q[1]-0.63,z:q[2]});}}
@@ -3941,7 +4003,7 @@ function mimicPose(speed){
 }
 // one mimic per room: the host's game moves it, everyone else just sees it
 const zoneOf=(x,y,z)=>x>2900?'staff':x>2200?'vents':x>1200?'dream':x>700?'l188':x>300?'back':x>150?'mall':y<-10?'tunnel':inside({x,z})?'house':'forest';
-await tick(0.555);const follower=()=>!isHost&&links.size>0;
+await tick(0.555);const follower=()=>!leader();
 function mimicTargets(){
   const o=renderer.xr.isPresenting?head:{x:0,z:0},p=rig.position,list=[];
   if(dying<0&&L2.state==='ready'&&FL.dead<0&&p.x>-300&&p.x<700)list.push({id:myId,x:p.x+o.x,y:p.y,z:p.z+o.z});
@@ -3951,7 +4013,7 @@ function mimicTargets(){
 }
 let mimicSend=0;
 function mimicShare(dt,extra){
-  if(!isHost||!links.size)return;
+  if(!links.size||!leader())return;
   if(!extra&&(mimicSend-=dt)>0)return;mimicSend=0.1;
   const on=MIMIC.state!=='away',p=MIMIC.pos,msg=Object.assign({id:'~mimic',on},on?{p:[p.x,p.y,p.z,MIMIC.yaw],w:MIMIC.walk,v:MIMIC.speed,n:MIMIC.f.name,chase:MIMIC.state==='chase',c:MIMIC.c,o:MIMIC.o,z:MIMIC.zone,talk:MIMIC.said}:{},extra);
   for(const c of links)if(c.open)c.send(msg);
@@ -3961,8 +4023,7 @@ function mimicDress(c,o){
   wear(f.body,lookFrom(o));
   MIMIC.c=c;MIMIC.o=o;
 }
-function mimicHear(d){ // a message from the host
-  if(isHost)return;
+function mimicHear(d){ // a message from whoever moves it
   if(d.on&&!(nums(d.p,4)&&Array.isArray(d.o)&&Number.isFinite(d.w)&&Number.isFinite(d.v)))return;
   MIMIC.net=d;MIMIC.heard=0;
   if(d.victim===myId&&MIMIC.state!=='kill'&&dying<0){
@@ -4437,7 +4498,7 @@ function backSlide(dt){
 // ---- DREAMCORE: THE VILLAGE ----
 await tick(0.654);const DG=new THREE.Group();scene.add(DG);DG.visible=false;
 await tick(0.655);const D={t:0,eyes:0,pick:[0,11,22],empty:99,send:0,grace:8,kill:-1,killer:0,hold:new THREE.Vector3(),net:null,was:false,dark:false,flash:-1,immune:new Map(),known:new Set()};
-const DOOR_OPEN=1.5,NIGHT=4,BEDS=[],OCC=[],HOUSES=[],DMATS=[];
+const DOOR_OPEN=1.5,NIGHT=4,BEDS=[],OCC=[],HOUSES=[],DMATS=[],DFAR=[];
 let gateBars,eyeSky,daySky,nightSky,dreamFlash;
 await tick(0.656);const DEYES=[];
 {
@@ -4459,12 +4520,13 @@ await tick(0.656);const DEYES=[];
   await tick(0.666);const woodTex=tile(canvas(256,256,g=>{g.fillStyle='#d8b488';g.fillRect(0,0,256,256);speckle(g,256,256,['#c79f70','#e4c49a','#bb9162'],900,2,14);g.fillStyle='#9a7448';for(let x=0;x<256;x+=32){g.fillRect(x,0,2,256);g.fillRect(x,(x*7)%256,32,2);}}));
   // textured surfaces are tiled by their real size, so nothing looks stretched
   await tick(0.667);const tint=(map,size)=>{const m=new THREE.MeshBasicMaterial({map,vertexColors:true});m.userData.size=size;DMATS.push(m);return m;};
-  await tick(0.668);const paint=tint(null),grass=tint(grassTex,4),wood_=tint(woodTex,2),siding=tint(sideTex,2),roofing=tint(roofTex,1.8),paper=tint(paperTex,2),carpet=tint(carpetTex,2.4),ceiling=tint(ceilTex,1.2),gold=new THREE.MeshBasicMaterial({vertexColors:true,fog:false}),buckets=new Map();
+  await tick(0.668);const paint=tint(null),grass=tint(grassTex,4),wood_=tint(woodTex,2),siding=tint(sideTex,2),roofing=tint(roofTex,1.8),paper=tint(paperTex,2),carpet=tint(carpetTex,2.4),ceiling=tint(ceilTex,1.2),gold=new THREE.MeshBasicMaterial({vertexColors:true,fog:false}),blades=tint(null),inner=tint(null),buckets=new Map();let now=paint;
+  blades.userData.near=50;for(const m of [paper,carpet,ceiling,wood_,inner])m.userData.near=38;grass.userData.block=128; // small things and the insides of houses are only drawn when you are close enough to see them
   await tick(0.669);const col_=new THREE.Color();
   // every solid thing goes into a few big meshes, shaded by which way each face looks
   await tick(0.671);const add=(m,geo,color,shade=true)=>{
     const g=geo.index?geo.toNonIndexed():geo;g.computeVertexNormals();g.computeBoundingSphere();
-    const c=g.boundingSphere.center,key=m.uuid+','+Math.floor(c.x/64)+','+Math.floor(c.z/64); // in blocks, so what's behind you is skipped
+    const c=g.boundingSphere.center,cell=m.userData.block||64,key=m.uuid+','+Math.floor(c.x/cell)+','+Math.floor(c.z/cell); // in blocks, so what's behind you is skipped
     if(!buckets.has(key))buckets.set(key,{m,P:[],U:[],C:[]});
     const b=buckets.get(key),p=g.attributes.position,n=g.attributes.normal,size=m.userData.size||1;col_.setHex(color);
     for(let i=0;i<p.count;i++){
@@ -4475,7 +4537,7 @@ await tick(0.656);const DEYES=[];
       if(Math.abs(ny)>0.6)b.U.push(X/size,Z/size);else if(Math.abs(nx)>Math.abs(nz))b.U.push(Z/size,Y/size);else b.U.push(X/size,Y/size);
     }
   };
-  await tick(0.672);const box=(w,h,d,x,y,z,color,m=paint)=>{const g=new THREE.BoxGeometry(w,h,d);g.translate(XD+x,y,z);add(m,g,color);};
+  await tick(0.672);const box=(w,h,d,x,y,z,color,m=now)=>{const g=new THREE.BoxGeometry(w,h,d);g.translate(XD+x,y,z);add(m,g,color);};
   await tick(0.673);const hit=(w,h,d,x,y,z)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d));o.position.set(XD+x,y,z);solidMeshes.push(o);};
   await tick(0.674);const occ=(x0,x1,y0,y1,z0,z1)=>OCC.push([XD+x0,y0,z0,XD+x1,y1,z1]);
   await tick(0.675);const wall=(w,h,d,x,y,z,color)=>{box(w,h,d,x,y,z,color);hit(w,h,d,x,y,z);occ(x-w/2,x+w/2,y-h/2,y+h/2,z-d/2,z+d/2);};
@@ -4496,7 +4558,7 @@ await tick(0.656);const DEYES=[];
     if(z<-270&&Math.abs(x)<30)continue;
     const g=new THREE.SphereGeometry(1,24,10,0,6.283,0,1.5708);g.scale(sz,4+rnd()*9,sz);g.translate(XD+x,-0.3,z);add(grass,g,i%2?0xcfe8b0:0xe4f4c8);
   }
-  await tick(0.685);for(let i=0;i<9000;i++){await tick(0.686);const x=(rnd()-0.5)*258,z=8-rnd()*276;const g=new THREE.ConeGeometry(0.045,0.14+rnd()*0.18,3);g.translate(XD+x,0.08+hillY(XD+x,z),z);add(paint,g,i%30===0?0xfff7c0:i%31===0?0xffffff:0x6aa636,false);}
+  await tick(0.685);for(let i=0;i<9000;i++){await tick(0.686);const x=(rnd()-0.5)*258,z=8-rnd()*276;const h=(0.14+rnd()*0.18)/2,g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([-0.045,-h,0,0.045,-h,0,0,h,0,0,-h,-0.045,0,-h,0.045,0,h,0],3));g.translate(XD+x,0.08+hillY(XD+x,z),z);add(blades,g,i%30===0?0xfff7c0:i%31===0?0xffffff:0x6aa636,false);}
   // the water tower, on top of the big hill in the far right corner
   await tick(0.688);{
     await tick(0.689);const [tx,tz,,top]=HILLS[0];
@@ -4552,7 +4614,7 @@ await tick(0.656);const DEYES=[];
     box(1.9,0.06,0.9,x,0.03,z+3.6,0xd8d0c0);box(9.2,0.004,9.2,x,0.008,z,0x5f8f36,grass);box(8,0.004,8,x,0.01,z,0x50802c,grass);
     for(const u of [-2.2,2.2]){win(x+u,1.35,z+3.1,true);win(x+u,4.15,z+3.1,true);win(x+u*0.6,4.15,z-3.1,true);}
     for(const s of [-1,1])for(const v of [-1.3,1.5]){win(x+s*3.1,4.15,z+v,false);if(s>0)win(x+s*3.1,1.35,z+v,false);}
-    // floors and the stairs up the left side
+    now=inner; // floors and the stairs up the left side
     box(6,0.04,6,x,0.15,z,0xffffff,carpet);
     const slab_=(x0,x1,z0,z1)=>{box(x1-x0,0.1,z1-z0,x+(x0+x1)/2,2.75,z+(z0+z1)/2,0xffffff,carpet);box(x1-x0,0.03,z1-z0,x+(x0+x1)/2,2.69,z+(z0+z1)/2,0xffffff,ceiling);occ(x+x0,x+x1,2.68,2.8,z+z0,z+z1);floor(x+x0,x+x1,z+z0,z+z1,2.8);};
     slab_(-1.7,3,-3,3);slab_(-3,-1.7,-3,-1.76);slab_(-3,-1.7,1.6,3);
@@ -4564,12 +4626,12 @@ await tick(0.656);const DEYES=[];
     }
     for(let v=-1.7;v<1.6;v+=0.33)box(0.05,0.7,0.05,x-1.66,3.15,z+v,0xffffff);box(0.08,0.07,3.36,x-1.66,3.52,z-0.08,0x8a5a38);
     wall(0.08,0.7,3.36,x-1.66,3.15,z-0.08,0xffffff);
-    // ceiling, gables, roof and chimney
+    now=paint; // ceiling, gables, roof and chimney
     box(6,0.06,6,x,5.6,z,0xffffff,ceiling);
     for(const v of [-3.2,3.2])tri([XD+x-3.2,5.6,z+v],[XD+x+3.2,5.6,z+v],[XD+x,7.9,z+v],colour,siding);
     for(const s of [-1,1]){const g=new THREE.BoxGeometry(4.25,0.16,7);g.rotateZ(-s*0.624);g.translate(XD+x+s*1.72,6.72,z);add(roofing,g,0x56688f);}
     box(0.24,0.2,7.05,x,7.94,z,0x39466a);box(0.6,1.7,0.6,x+1.7,7.2,z-1.4,0xc9876a);box(0.74,0.16,0.74,x+1.7,8.1,z-1.4,0xe8ddd0);
-    // downstairs: a bed, a table with chairs, a rug, shelves
+    now=inner; // downstairs: a bed, a table with chairs, a rug, shelves
     if([1,10,16].includes(i))bed(x+2.25,0,z+0.5,blanket);
     box(1.6,0.02,2,x-0.1,0.19,z+0.1,blanket);
     box(1,0.08,0.8,x+2.2,0.55,z-2.3,0xb8845a);for(const a of [-0.42,0.42])for(const b of [-0.32,0.32])box(0.08,0.52,0.08,x+2.2+a,0.26,z-2.3+b,0x8a5a38);hit(1,0.1,0.8,x+2.2,0.54,z-2.3);
@@ -4584,7 +4646,7 @@ await tick(0.656);const DEYES=[];
     box(1.6,0.02,1.6,x,2.82,z+0.6,colour);
     // a lamp on each ceiling
     box(0.5,0.1,0.5,x,2.63,z,0xfff6c8);box(0.5,0.1,0.5,x,5.52,z,0xfff6c8);
-    // where an eye can hang: one spot downstairs, one up
+    now=paint; // where an eye can hang: one spot downstairs, one up
     for(const y of [0,2.8]){
       const m=new THREE.Group();m.position.set(XD+x+(y?-0.2:0.45),y,z-2.83);
       const face=new THREE.Mesh(new THREE.CircleGeometry(0.34,32),new THREE.MeshBasicMaterial({map:eyeTex,fog:false}));face.position.set(0,0.62,0);
@@ -4614,16 +4676,17 @@ await tick(0.656);const DEYES=[];
       for(let k=0;k<7;k++){const h=3.4+Math.sin((k+0.5)/7*1.5708)*1.1,o=new THREE.Mesh(new THREE.CylinderGeometry(0.045,0.045,h,8),gm);o.position.set(-s*(0.15+k*0.32),h/2+0.1,0);leaf.add(o);}
       for(const y of [0.5,2,3.2]){const o=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.09,0.09),gm);o.position.set(-s*1.1,y,0);leaf.add(o);}
       gateBars.add(leaf);}}
-  await tick(0.739);const puff=new THREE.SpriteMaterial({map:glow('255,255,255'),transparent:true,depthWrite:false,fog:false});
-  await tick(0.740);const cloud=(x,y,z,s)=>{const c=new THREE.Sprite(puff);c.position.set(XD+x,y,z);c.scale.set(s,s*0.62,1);DG.add(c);};
+  await tick(0.739);const puff=new THREE.MeshBasicMaterial({map:glow('255,255,255'),transparent:true,depthWrite:false,fog:false});
+  await tick(0.740);const puffs=[[],[]],cloud=(x,y,z,s)=>{const w=s/2,h=s*0.31;for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){puffs[0].push(XD+x+a*w,y+b*h,z);puffs[1].push((a+1)/2,(b+1)/2);}};
   await tick(0.742);for(let i=0;i<90;i++){await tick(0.743);const s=i%2?1:-1;cloud(s*(2.8+rnd()*7),rnd()*rnd()*2.6,-270.5-rnd()*5,1.6+rnd()*2.4);}
   await tick(0.744);for(let i=0;i<30;i++)cloud((rnd()-0.5)*14,6+rnd()*4,-272-rnd()*4,2+rnd()*3);
+  {const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(puffs[0],3));g.setAttribute('uv',new THREE.Float32BufferAttribute(puffs[1],2));DG.add(new THREE.Mesh(g,puff));}
   await tick(0.745);const shine=new THREE.Sprite(new THREE.SpriteMaterial({map:glow('255,240,190'),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:false}));await tick(0.746);shine.position.set(XD,2.6,-272.5);await tick(0.747);shine.scale.set(12,12,1);await tick(0.748);DG.add(shine);
   await tick(0.749);for(let i=0;i<10;i++){await tick(0.750);const b=new THREE.Mesh(new THREE.PlaneGeometry(0.5,9),new THREE.MeshBasicMaterial({color:0xfff0b0,transparent:true,opacity:0.11,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,fog:false}));const a=(i-4.5)*0.22;b.position.set(XD-Math.sin(a)*4.5,2+Math.cos(a)*4.5,-272);b.rotation.z=a;DG.add(b);}
 
   await tick(0.751);for(const {m,P,U,C} of buckets.values()){
     await tick(0.752);const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeBoundingSphere();
-    m.side=THREE.DoubleSide;DG.add(new THREE.Mesh(g,m));
+    m.side=THREE.DoubleSide;const o=new THREE.Mesh(g,m);if(m===blades)o.userData.soft=true;if(m.fog!==false)DFAR.push({o,x:g.boundingSphere.center.x,z:g.boundingSphere.center.z,r:g.boundingSphere.radius,near:m.userData.near||1e9});DG.add(o);
   }
   // ---- the sky: blue by day, nothing but eyes by night ----
   await tick(0.753);daySky=canvas(2048,1024,g=>{const q=g.createLinearGradient(0,0,0,1024);q.addColorStop(0,'#69c8ee');q.addColorStop(0.4,'#b4ecf8');q.addColorStop(0.5,'#eafcff');q.addColorStop(1,'#cdeefa');g.fillStyle=q;g.fillRect(0,0,2048,1024);
@@ -4837,7 +4900,7 @@ function dKill(i){if(D.kill<0){D.kill=0;D.killer=i;D.hold.copy(rig.position);wal
 function dDo(a){ // the host counts the eyes
   if(Number.isInteger(a)&&a>=0&&a<3)D.eyes|=1<<a;
 }
-await tick(0.856);const dAsk=a=>{if(isHost||!links.size)dDo(a);else for(const c of links)if(c.open)c.send({id:'~ddo',a});};
+await tick(0.856);const dAsk=a=>{if(leader())dDo(a);else for(const c of links)if(c.open)c.send({id:'~ddo',a});};
 function dHear(d){
   if(Number.isFinite(d.t))D.t=d.t;
   if(Number.isInteger(d.e))D.eyes=d.e&7;
@@ -4852,7 +4915,7 @@ function dNew(){ // a fresh day: eyes in three different houses
 function dreamTick(dt,time){
   const p=rig.position,here=p.x>1200&&p.x<2200,vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0};
   DG.visible=here;
-  if(isHost||!links.size){ // one village clock for the whole server
+  if(leader()){ // one village clock for the whole server
     let someone=here;for(const f of friends.values())if(f.bodyF.position.x>1200&&f.bodyF.position.x<2200)someone=true;
     if(someone){
       if(D.empty>10)dNew();D.empty=0;D.t+=Math.min(dt,0.1);
@@ -4881,6 +4944,7 @@ function dreamTick(dt,time){
   scene.fog.density=night?0.11:0;scene.fog.color.setHex(night?0x000000:fogColor);
   if(night!==D.dark){D.dark=night;eyeSky.material.map=night?nightSky:daySky;for(const m of DMATS)m.color.setScalar(night?0.6:1);}
   hemi.intensity=night?0.34:1.15;
+  for(const q of DFAR)q.o.visible=Math.hypot(q.x-me_.x,q.z-me_.z)-q.r<(night?Math.min(q.near,95):q.near);
   eyeSky.position.set(me_.x,me_.y,me_.z);
   // the eyes and the gate
   const all3=D.eyes===7;
@@ -4906,7 +4970,7 @@ function dreamTick(dt,time){
   // the monsters
   D.grace-=dt;
   const mine_={id:myId,x:p.x+o.x,y:p.y,z:p.z+o.z,hidden:hidden(p.x+o.x,me_.y,p.z+o.z)};
-  if(hunting&&(isHost||!links.size)){
+  if(hunting&&leader()){
     const all=[];if(D.grace<=0&&D.kill<0)all.push(mine_);
     for(const [id,f] of friends){const q=f.target&&f.target.p;if(q&&q[0]>1200&&q[0]<2200){if(!D.known.has(id)){D.known.add(id);D.immune.set(id,netClock+8);}all.push({id,x:q[0],y:floorAt(q[0],q[2],q[1]-0.5),z:q[2],hidden:hidden(q[0],q[1],q[2])});}}
     for(const b of beasts){
@@ -4916,7 +4980,7 @@ function dreamTick(dt,time){
   }else if(hunting&&D.net){
     beasts.forEach((b,i)=>{const d=D.net[i],v=new THREE.Vector3(d[0],d[1],d[2]);b.pos.lerp(v,b.pos.distanceTo(v)>4?1:Math.min(1,dt*14));b.yaw=d[3];b.prey=String(D.q[i]||'');b.chase=!!b.prey;});
   }
-  if((isHost||!links.size)&&links.size&&(D.send-=dt)<=0){D.send=0.08;const m={id:'~d',t:D.t,e:D.eyes,k:D.pick,m:beasts.map(b=>[b.pos.x,b.pos.y,b.pos.z,b.yaw]),q:beasts.map(b=>b.chase?b.prey:'')};for(const c of links)if(c.open)c.send(m);}
+  if(leader()&&links.size&&(D.send-=dt)<=0){D.send=0.08;const m={id:'~d',t:D.t,e:D.eyes,k:D.pick,m:beasts.map(b=>[b.pos.x,b.pos.y,b.pos.z,b.yaw]),q:beasts.map(b=>b.chase?b.prey:'')};for(const c of links)if(c.open)c.send(m);}
   dLoop(DSND.night,D.t>=NIGHT);
   dLoop(DSND.chase,hunting&&D.kill<0&&beasts.some(b=>b.chase&&b.prey===myId));
   beasts.forEach((b,i)=>{
@@ -4936,7 +5000,7 @@ function dreamTick(dt,time){
     headPose(b,J.roll,k);if(b.anim)b.anim(b.walk,time,true);b.aura.visible=false;
     if(D.kill>3){
       D.kill=-1;D.grace=8;spawnAt(LEVELS[5]);
-      if(isHost||!links.size)beastPlace(b,dNear({x:XD+(D.killer?118:-118),y:0,z:-255}));
+      if(leader())beastPlace(b,dNear({x:XD+(D.killer?118:-118),y:0,z:-255}));
     }
   }
 }
@@ -5545,7 +5609,7 @@ function ventPlace(){
   VENT.pads.forEach((b,n)=>{const [i,k,w]=vSites[VENT.pick[n]],[a,c]=[[1,0],[-1,0],[0,1],[0,-1]][Math.max(0,w)],on=!(VENT.hit>>n&1);b.g.position.set(vX(i)+a*1.94,0.8,vZ(k)+c*1.94);b.g.rotation.y=Math.atan2(-a,-c);b.dome.material.color.setHex(on?0x1f9c3c:0x061208);b.dome.scale.y=on?0.7:0.3;b.halo.visible=on;});
 }
 function ventDo(a){if(Number.isInteger(a)&&a>=0&&a<4){VENT.hit|=1<<a;if(VENT.hit===15)VENT.open=true;}}
-const ventAsk=a=>{if(isHost||!links.size)ventDo(a);else for(const c of links)if(c.open)c.send({id:'~vdo',a});};
+const ventAsk=a=>{if(leader())ventDo(a);else for(const c of links)if(c.open)c.send({id:'~vdo',a});};
 // keep a spot inside the ducts
 function ventHold(x,z,m){
   const i=vI(x),k=vK(z),cx=vX(i),cz=vZ(k);if(!vAt(i,k))return null;
@@ -5713,7 +5777,7 @@ function ventTick(dt,time){
   if(here)VM.grace-=dt;
   // whoever holds the room runs it for everybody
   const others=[...friends].filter(([,f])=>f.target&&inVents(f.target.p[0])).map(([id,f])=>({id,x:f.target.p[0],z:f.target.p[2],safe:!!f.target.g}));
-  if(isHost||!links.size){
+  if(leader()){
     if(here||others.length){
       const all=others.filter(q=>vAt(vI(q.x),vK(q.z)));for(const q of all)if(!VM.known.has(q.id)){VM.known.add(q.id);VM.immune.set(q.id,netClock+6);}
       if(here&&VM.grace<=0&&VM.kill<0&&!VENT.fall)all.push({id:myId,x:bx,z:bz});
@@ -6205,8 +6269,8 @@ function gameRun(dt){
     }
     if(all.every(q=>INF.out.has(q.id))){INF.state='over';INF.t=7;} // no clock: it ends when everyone is tagged
   }else if(INF.t<=0){INF.state='count';INF.t=8;INF.out.clear();}
-  INF.board=[...INF.scores].map(([id,s])=>[s.name,s.tags,Math.floor(s.secs),INF.out.has(id)?1:0]).sort((a,b)=>b[1]*30+b[2]-a[1]*30-a[2]).slice(0,10);
-  if((INF.send-=dt)<=0&&isHost&&links.size){INF.send=0.15;const msg={id:'~game',s:INF.state,t:INF.t,n:INF.n,o:[...INF.out],b:INF.board};for(const c of links)if(c.open)c.send(msg);}
+  INF.board=[...INF.scores].map(([id,s])=>[s.name,s.tags,Math.floor(s.secs),INF.out.has(id)?1:0,id]).sort((a,b)=>b[1]*30+b[2]-a[1]*30-a[2]).slice(0,10);
+  if((INF.send-=dt)<=0&&links.size&&leader()){INF.send=0.15;const msg={id:'~game',s:INF.state,t:INF.t,n:INF.n,o:[...INF.out],b:INF.board};for(const c of links)if(c.open)c.send(msg);}
 }
 // every player in the arena hears the rounds start and end, and each tag
 function gameSounds(here){
@@ -6225,11 +6289,29 @@ function gameSounds(here){
 function gameHear(d){ // from the host
   INF.state=d.s;INF.t=d.t;INF.n=d.n;INF.out=new Set(d.o);INF.board=d.b;
 }
+// you are the one moving the monsters now: carry on from exactly where they are, with the same buttons, eyes, key and scores
+function takeOver(){
+  D.empty=VENT.empty=K188.empty=0;M4.empty=FL.empty=PARK.empty=false;
+  const soon=netClock+1.5,gone=[...friends.keys()];for(const m of [D.immune,M4.immune,VM.immune]){m.clear();for(const id of gone)m.set(id,soon);}
+  D.known=new Set(gone);VM.known=new Set(gone);M4.known=new Set(gone);
+  M4.at=M4.to=nodeNear(M4.pos);M4.goal=M4.at;M4.direct=false;M4.think=0;M4.lost=0;
+  FL.next=null;FL.think=0;FL.seen=FL.state==='chase'?4:0;
+  for(const b of beasts){b.at=-1;b.lost=0;b.goal=dNear(b.pos);b.last.copy(b.pos);}
+  for(const b of BOTS){b.goal=[b.pos.x,b.pos.z];b.slip=0;}
+  VM.next=null;VM.wander=null;VM.last=null;VM.field=null;VM.goalKey=-1;VM.think=0;VM.lost=0;
+  INF.grace=Math.max(INF.grace||0,1.5);INF.scores.clear();for(const [name,tags,secs,,id] of INF.board)if(id)INF.scores.set(id,{name,tags,secs});
+}
+// the speed boost, 0 to 1: full in the car park, and for whoever is tagged, shrinking as more get tagged
+function speedBoost(){
+  const x=rig.position.x;if(x<-300&&x>-700)return 1;
+  if(x>-700||INF.state!=='play'||!INF.out.has(myId))return 0;
+  return INF.n<4?1:Math.max(0,Math.min(1,(INF.n-INF.out.size)/(INF.n-1)));
+}
 const HOT=0xff4a14;
 function gameTick(dt){
   const p=rig.position,here=inArena(),vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0};
   infG.visible=here;
-  if(isHost||!links.size)gameRun(dt);
+  if(leader())gameRun(dt);
   if(here){
     if(p.y>16){p.y=16;vel.y=Math.min(0,vel.y);} // (travel keeps you inside the walls and the pathway)
     drawBoard();
@@ -6264,20 +6346,23 @@ function lockerTick(){
 // ---- up to 120 frames a second: it starts at the fastest your headset has, and if the scene is too heavy it first softens the
 // very edges of your view, then steps down to the next steady speed. It tries the faster one again later.
 const RATE={s:null,list:[],i:0,layer:null,fov:0.3,n:0,t:0,bad:0,good:0,wait:45,since:0,
-  start(s){this.s=s;this.list=s.updateTargetFrameRate&&s.supportedFrameRates?Array.from(s.supportedFrameRates).filter(r=>r<=120.5).sort((a,b)=>b-a):[];this.i=0;this.n=this.t=this.bad=this.good=0;this.wait=45;this.set();},
+  start(s){this.s=s;this.list=s.updateTargetFrameRate&&s.supportedFrameRates?Array.from(s.supportedFrameRates).filter(r=>r<=120.5).sort((a,b)=>b-a):[];let was=90;try{was=+localStorage.getItem('forest-rate')||90;}catch(e){}this.i=Math.max(0,this.list.findIndex(r=>r<=was+0.5));this.trying=false;this.n=this.t=this.bad=this.good=0;this.wait=20;this.set();},
   set(){const r=this.list[this.i];this.since=0;if(r)this.s.updateTargetFrameRate(r).catch(()=>{});},
   blur(v){this.fov=v;if(this.layer)try{this.layer.fixedFoveation=v;}catch(e){}},
   tick(dt){
     if(!this.s||!renderer.xr.isPresenting)return;
     this.n++;this.t+=dt;this.since+=dt;if(this.t<1)return;
     const fps=this.n/this.t,want=this.list[this.i]||this.s.frameRate||72;this.n=this.t=0;if(this.since<4)return;
-    if(fps<want*0.86){this.bad++;this.good=0;}else{this.good++;this.bad=Math.max(0,this.bad-1);}
-    if(this.bad>=3){
-      this.bad=0;
-      if(this.fov<0.95)this.blur(Math.min(1,this.fov+0.35));
-      else if(this.i<this.list.length-1&&this.list[this.i+1]>=72){this.i++;this.set();this.wait=Math.min(600,this.wait*2);}
-    }else if(this.good>=this.wait&&this.i>0){this.good=0;this.i--;this.set();}
-    else if(this.good%20===19&&this.i===0&&this.fov>0.35)this.blur(Math.max(0.3,this.fov-0.2));
+    const save=()=>{try{localStorage.setItem('forest-rate',this.list[this.i]||90);}catch(e){}};
+    if(fps<want*0.93){this.bad++;this.good=0;}else{this.good++;this.bad=Math.max(0,this.bad-1);}
+    if(this.good===20){this.trying=false;save();} // it held for 20 seconds: remember it for next time
+    if(this.bad>=2){
+      this.bad=0;const lower=this.i<this.list.length-1&&this.list[this.i+1]>=72;
+      if(this.trying&&lower){this.trying=false;this.i++;this.set();this.wait=Math.min(600,this.wait*3);save();} // too fast for this place: straight back to the steady one
+      else if(this.fov<0.95)this.blur(Math.min(1,this.fov+0.35));
+      else if(lower){this.i++;this.set();this.wait=Math.min(600,this.wait*2);save();}
+    }else if(this.good>=this.wait&&this.i>0){this.good=0;this.i--;this.trying=true;this.set();}
+    else if(this.good%20===19&&this.fov>0.35)this.blur(Math.max(0.3,this.fov-0.2));
   }
 };
 await tick(0.993);const vr=document.getElementById('vr');
@@ -6289,7 +6374,7 @@ vr.onclick=async()=>{
   let ok=false;try{ok=await navigator.xr.isSessionSupported('immersive-vr');}catch(e){return tell('This page is blocking VR ('+e.name+'). Send this message to the game maker.');}
   if(!ok)return tell('This device cannot do VR. Open the game on a Quest headset in the Meta Quest Browser.');
   if(voice)MICBAR.start(voice);else if(micOK)voiceStart(); // already allowed, so no box pops up
-  tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(/Quest 2/i.test(navigator.userAgent)?1.2:1.35); // sharper than the headset's own setting
+  tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(/Quest 2/i.test(navigator.userAgent)?1.1:1.3); // sharper than the headset's own setting
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
     RATE.start(s);
@@ -6317,6 +6402,7 @@ function sharpness(){
 let warm=3,micOK=false;
 await tick(true);await tick(0.995);scene.updateMatrixWorld();await tick(true);prepare();await tick(0.996);await tick(true);addMirror();READY=true;
 await tick(0.997);renderer.setAnimationLoop(()=>{
+  {const now=performance.now();if(now-HUB.frame>900)HUB.woke=now;HUB.frame=now;const l=leader();if(l&&!HUB.lead)takeOver();HUB.lead=l;}
   const real=clock.getDelta(),dt=Math.min(real,0.05),time=clock.elapsedTime;fpsTick();RATE.tick(real);
   if(!renderer.xr.isPresenting)camera.rotation.set(pitch,yaw,0,'YXZ');
   prepare();addMirror();
