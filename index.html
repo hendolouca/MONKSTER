@@ -3034,10 +3034,10 @@ const GIFTS={};
 const OWNERS=['WFK2J64S','X4PNEU2K'];
 await tick(0.309);me.owner=OWNERS.includes(me.pid)&&!me.noOwner; // taken on and off in the locker
 // who wears the rainbow DEVELOPER badge: nobody yet
-const DEVS=['WFK2J64S','5XTV9EBN','X4PNEU2K','WWW7228N','6JUU4UCD'];
+const DEVS=['WFK2J64S','5XTV9EBN','X4PNEU2K','WWW7228N','6JUU4UCD','NFS5SE2W'];
 me.dev=DEVS.includes(me.pid)&&!me.noDev;
 // who may hold the ban and kick hammers: nobody yet. To lift a ban, put their ID in UNBANNED
-await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick'],'6JUU4UCD':['kick']},UNBANNED=['5XTV9EBN','WWW7228N'];
+await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick'],'6JUU4UCD':['kick'],NFS5SE2W:['kick']},UNBANNED=['5XTV9EBN','WWW7228N'];
 const MOD_BUYERS=[]; // who has bought the mod menu (£7.99): put their player ID here, like 'ABCD1234'. Owners always have it
 const myMods=()=>OWNERS.includes(me.pid)||MOD_BUYERS.includes(me.pid);
 const myHammers=()=>HAMMERS[me.pid]||[];
