@@ -48,9 +48,9 @@ if(!/OculusBrowser|Quest/i.test(navigator.userAgent)){
 // ---- the very first time: would you like to access your microphone? It is asked while the game loads, before VR ----
 const MICQ={answer:null,done:Promise.resolve()};
 {
-  let asked=false,off=false,state='prompt';try{asked=!!localStorage.getItem('forest-mic-asked');off=(JSON.parse(localStorage.getItem('forest-me'))||{}).mic===false;}catch(e){}
+  let asked=false,off=false,again=false,state='prompt';try{const m=JSON.parse(localStorage.getItem('forest-me'))||{};asked=!!localStorage.getItem('forest-mic-asked');off=m.mic===false;again=off&&!m.mv;}catch(e){}
   try{state=(await navigator.permissions.query({name:'microphone'})).state;}catch(e){}
-  if(!asked&&!off&&state==='prompt'&&navigator.mediaDevices){
+  if((again||(!asked&&!off&&state==='prompt'))&&navigator.mediaDevices){
     const box=document.getElementById('ask');box.hidden=false;
     MICQ.done=new Promise(ok=>{
       const say=async yes=>{
@@ -979,6 +979,10 @@ await tick(0.123);{
   await tick(0.149);caps.frustumCulled=false;await tick(0.150);board.m.add(caps);
 }
 const colours=[['Grey',0x77777b],['Brown',0x2a2421],['Red',0x9b1c1c],['Blue',0x1c4a9b],['Green',0x1f7a38],['Purple',0x6a2a9b],['Orange',0xc2661a],['White',0xd8d8d8],['Natural',0x8f6b48],['Black',0x34343c]];
+// your colour is three numbers, red, green and blue, 0 to 9 each. It travels as 1000 + those numbers; 0 to 9 on their own are the old named colours, which everyone keeps until they pick
+const colOf=c=>{c=Math.floor(+c);if(c>=1000&&c<=1999){const n=c-1000,q=v=>Math.round(v/9*255);return q(Math.floor(n/100))<<16|q(Math.floor(n/10)%10)<<8|q(n%10);}return (colours[c]||colours[0])[1];};
+const myCol=()=>/^[0-9]{3}$/.test(me.rgb)?1000+(+me.rgb):me.colour,myRGB=()=>{if(/^[0-9]{3}$/.test(me.rgb))return me.rgb;const h=colOf(me.colour);return [h>>16&255,h>>8&255,h&255].map(v=>Math.round(v/255*9)).join('');};
+let colAt=0; // which of the three you are on
 let netStatus='',voiceState='OFF',shownPlayers=1,shownVoices=0,totalPlayers=0;
 await tick(0.151);let me={name:'MONKE',code:'',colour:0},typed='';
 try{me=Object.assign(me,JSON.parse(localStorage.getItem('forest-me')))}catch(e){}
@@ -1049,10 +1053,10 @@ function show(){
   TABS.forEach((t,i)=>g.fillText(t+(i===tab?' <-':''),18,32+i*28.5));
   g.fillRect(150,16,3,338);
   const name=TABS[tab],text={
-    ROOM:['PRESS ENTER TO JOIN OR','CREATE A ROOM WITH THE CODE','','CURRENT ROOM:',(netStatus||'NOT IN A ROOM').toUpperCase(),'PLAYERS IN ROOM: '+shownPlayers+'/10','','ROOM TO JOIN: '+typed+'_'],
+    ROOM:['PRESS ENTER TO JOIN OR','CREATE A ROOM WITH THE CODE','','CURRENT ROOM:',(netStatus||'NOT IN A ROOM').toUpperCase(),'PLAYERS IN ROOM: '+shownPlayers+'/10','YOUR MIC: '+voiceState,'ROOM TO JOIN: '+typed+'_'],
     PUBLIC:['PUBLIC SERVERS','PLAY WITH ANYONE','','PRESS 1, 2, 3 OR 4','TO JOIN A SERVER','',(netStatus||'NOT IN A ROOM').toUpperCase(),'PLAYERS IN ROOM: '+shownPlayers+'/10'],
     NAME:['TYPE A NAME, THEN','PRESS ENTER','','YOUR NAME: '+me.name,'','NEW NAME: '+typed+'_',nameNote],
-    COLOUR:['PRESS A NUMBER TO','PICK YOUR COLOUR','',...[0,3,6].map(a=>colours.slice(a,a+3).map((c,i)=>(a+i+1)+' '+c[0].padEnd(7)).join(' ')),'0 Black','YOURS: '+colours[me.colour][0]],
+    COLOUR:[...['RED','GREEN','BLUE'].map((n,i)=>n.padEnd(6)+myRGB()[i]+(i===colAt?' <-':'')),'','PRESS 0 TO 9 TO PICK','ENTER = NEXT COLOUR','','YOUR CODE: '+myRGB().split('').join(' ')],
     MIC:['1 = MIC ON','2 = MIC OFF','','MIC: '+voiceState,...voiceHelp()],
     HEARING:[...EARS.map((e,i)=>(i+1)+' = '+e[0]+' HEARING'),'','NOW: '+EARS[(me.ear||2)-1][0]+' HEARING','VOICES CONNECTED: '+shownVoices],
     TURN:['SNAP TURN: '+(me.snap?'ON':'OFF'),'','PRESS ENTER TO CHANGE','','FLICK THE RIGHT STICK','TO TURN'],
@@ -1061,10 +1065,11 @@ function show(){
     ONLINE:['PLAYING MONKSTER NOW:',String(totalPlayers||'...'),'','IN YOUR ROOM:',me.name+' (YOU)',...(TABS[tab]==='ONLINE'?[...friends.values()].filter(f=>!isBlocked(f.uid)).map(f=>f.name).slice(0,4):[])],
     'MY ID':['YOUR PLAYER ID:','',me.pid,'','SEND THIS TO GET','SPECIAL COSMETICS']
   }[name]||safeText();
-  g.font=name==='COLOUR'||name==='REPORT'?'bold 20px monospace':'bold 24px monospace';
+  g.font=name==='REPORT'?'bold 20px monospace':'bold 24px monospace';
   text.forEach((t,i)=>g.fillText(String(t).toUpperCase(),170,42+i*36,455));
+  if(name==='COLOUR'){g.fillStyle='#f4fff6';g.fillRect(436,20,176,96);g.fillStyle='#'+colOf(myCol()).toString(16).padStart(6,'0');g.fillRect(441,25,166,86);} // what it looks like
   g.font='bold 18px monospace';g.fillStyle='#b9e6c8';g.fillText('ARROW KEYS TO SCROLL   ID '+me.pid,170,352,455);
-  screen.tex.needsUpdate=true;fur.color.setHex(colours[me.colour][1]);skin.color.copy(fur.color).lerp(new THREE.Color(0x8a8f99),0.4);
+  screen.tex.needsUpdate=true;fur.color.setHex(colOf(myCol()));skin.color.copy(fur.color).lerp(new THREE.Color(0x8a8f99),0.4);
 }
 // no rude codes (numbers that stand in for letters count too)
 function rude(code){
@@ -1076,7 +1081,7 @@ function press(t){
   blip(500+t.charCodeAt(0)*6);
   const jump={CODE:0,NAME:1}[t];
   if(jump!==undefined){tab=TABS.indexOf(['ROOM','NAME'][jump]);typed='';return show();}
-  if(t==='UP'||t==='DOWN'){tab=(tab+(t==='UP'?TABS.length-1:1))%TABS.length;typed='';nameNote='';MOD2.step='pick';MOD2.note='';return show();}
+  if(t==='UP'||t==='DOWN'){tab=(tab+(t==='UP'?TABS.length-1:1))%TABS.length;typed='';nameNote='';colAt=0;MOD2.step='pick';MOD2.note='';return show();}
   const name=TABS[tab];
   if(name==='REPORT'){safePress(t);return show();}
   if(t==='DEL')typed=typed.slice(0,-1);
@@ -1087,14 +1092,14 @@ function press(t){
     }else if(name==='NAME'){
       if(rude(typed))nameNote='THAT NAME IS NOT ALLOWED';else if(typed){me.name=typed;nameNote='';setTimeout(()=>drawPlate(myBody));}
       typed='';}
-    else if(name==='COLOUR')me.colour=(me.colour+1)%colours.length;
+    else if(name==='COLOUR')colAt=(colAt+1)%3;
     else if(name==='MIC')return voiceToggle();
     else if(name==='HEARING')me.ear=(me.ear||2)%4+1;
     else if(name==='TURN')me.snap=!me.snap;
     else if(name==='PUNCH')me.punch=!me.punch;
     else if(name==='FPS')me.fps=!me.fps;
   }else if(name==='PUBLIC'){if(+t>=1&&+t<=4){me.code='PUBLIC'+t;join(me.code);}}
-  else if(name==='COLOUR'){if(t==='0')me.colour=9;else if(+t>=1&&+t<=9)me.colour=+t-1;}
+  else if(name==='COLOUR'){if(/^[0-9]$/.test(t)){const q=myRGB().split('');q[colAt]=t;me.rgb=q.join('');colAt=(colAt+1)%3;}else if('RGB'.includes(t))colAt='RGB'.indexOf(t);}
   else if(name==='MIC'){if(t==='1')voiceSet(true);else if(t==='2')voiceSet(false);return;}
   else if(name==='HEARING'){if(+t>=1&&+t<=4)me.ear=+t;}
   else if((name==='ROOM'&&typed.length<9)||(name==='NAME'&&typed.length<12))typed+=t;
@@ -1273,7 +1278,7 @@ function swing(dt){
   }
   const floor=floorAt(rig.position.x,rig.position.z,rig.position.y);
   if(rig.position.y<=floor){rig.position.y=floor;vel.y=Math.max(0,vel.y);if(!n){const f=Math.hypot(vel.x,vel.z),k=f>0?Math.max(0,f-GT.friction*GT.gravity*dt)/f:0;vel.x*=k;vel.z*=k;}} // your body drags to a stop on the floor
-  rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?190:150,rig.position.z));
+  rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?215:150,rig.position.z));
   free=n?0:free+dt;
   if(rig.position.x>1200&&rig.position.y>WT.deck-0.1&&rig.position.y<WT.deck+3){ // on the walkway: the tank is solid
     const dx=rig.position.x+head.x-WT.x,dz=rig.position.z+head.z-WT.z,d=Math.hypot(dx,dz)||1;
@@ -1647,7 +1652,7 @@ function sounds(){
 await tick(0.228);addEventListener('pointerdown',sounds);addEventListener('keydown',sounds);
 // thumbsticks, snap turn and A button
 let drop=0,turned=false;
-await tick(0.229);let frames=0,bWas=false,xWas=false;
+await tick(0.229);let frames=0,bWas=false;
 // arm calibration: measure how far YOUR hands hang below your eyes, then set the floor to match
 let fitSign=null,fitTime=0;
 const POPUPS=/^(LET YOUR ARMS|LOWER YOUR ARMS|YOU ARE BANNED|YOU WERE KICKED|REPORT: )/; // no other text floats in front of you
@@ -1681,9 +1686,6 @@ function sticks(){
   for(const src of s.inputSources)if(src.handedness==='right'&&src.gamepad)x=src.gamepad.axes[2]||0;
   if(me.snap&&!flicked&&Math.abs(x)>0.7)turnBy=x>0?-Math.PI/6:Math.PI/6;
   flicked=Math.abs(x)>0.4;
-  let mute=false;
-  for(const src of s.inputSources)if(src.handedness==='left'&&src.gamepad){const k=src.gamepad.buttons;mute=!!(k[4]&&k[4].pressed);}
-  if(mute&&!xWas&&voice)voiceToggle();xWas=mute;
   if(b&&!bWas)fitArms();
   bWas=b;
 }
@@ -2266,11 +2268,65 @@ function status(t){netStatus=t;show();}
 // ---- proximity voice: each player sends their mic straight to the others, heard louder the closer they are ----
 let voice=null,voiceAsked=null,voiceSince=0;
 await tick(0.282);const ringing=new Map(),heard=new Map();
-window.heardCount=()=>heard.size;
+window.heardCount=()=>VX.ok?[...friends.values()].filter(f=>f.target&&f.target.v).length:heard.size;
 const micTrack=()=>voice&&voice.getAudioTracks()[0];
+// ---- your voice goes the same way as your movements, in tiny packets, so whoever can see you can hear you. That includes the backup
+// route, where it is scrambled with the room code like everything else. (Older headsets without the packer still ring each other directly.)
+const VX={ok:typeof AudioEncoder!=='undefined'&&typeof AudioDecoder!=='undefined'&&typeof AudioWorkletNode!=='undefined',of:null,src:null,node:null,enc:null,out:[],n:0,t:0,open:0,zero:0,got:0,tries:0,next:0,busy:false,plain:false,heard:new Map(),sent:0};
+const b64=u=>{let t='';for(const b of u)t+=String.fromCharCode(b);return btoa(t);},un64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+function vxStop(){try{if(VX.src)VX.src.disconnect();if(VX.node){VX.node.port.onmessage=null;VX.node.disconnect();}if(VX.enc&&VX.enc.state!=='closed')VX.enc.close();}catch(e){}VX.src=VX.node=VX.enc=VX.of=null;VX.out=[];}
+async function vxStart(){
+  if(!VX.ok||VX.busy||!voice||!ac||ac.state!=='running'||VX.of===voice)return;VX.busy=true;vxStop();const v=voice;
+  try{
+    if(!VX.mod){VX.mod=ac.audioWorklet.addModule(URL.createObjectURL(new Blob(["registerProcessor('mk-mic',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(960);this.i=0;}process(q){const c=q[0]&&q[0][0];if(c)for(let k=0;k<c.length;k++){this.b[this.i++]=c[k];if(this.i===960){this.port.postMessage(this.b);this.b=new Float32Array(960);this.i=0;}}return true;}});"],{type:'text/javascript'})));VX.mod.catch(()=>{VX.mod=null;});}
+    await VX.mod;if(voice!==v)return;
+    const enc=VX.enc=new AudioEncoder({output:c=>{const u=new Uint8Array(c.byteLength);c.copyTo(u);VX.out.push(b64(u));if(VX.out.length>25)VX.out.shift();},error:()=>{if(VX.enc===enc)vxStop();}});
+    const cfg={codec:'opus',sampleRate:ac.sampleRate,numberOfChannels:1,bitrate:20000};let fine=false;try{fine=(await AudioEncoder.isConfigSupported({...cfg,opus:{frameDuration:40000,application:'voip'}})).supported;}catch(e){}
+    if(voice!==v||VX.enc!==enc)return;enc.configure(fine?{...cfg,opus:{frameDuration:40000,application:'voip'}}:cfg);
+    VX.src=ac.createMediaStreamSource(v);VX.node=new AudioWorkletNode(ac,'mk-mic');const quiet=ac.createGain();quiet.gain.value=0;VX.src.connect(VX.node);VX.node.connect(quiet);quiet.connect(ac.destination);VX.of=v;VX.got=performance.now();VX.zero=0;
+    VX.node.port.onmessage=e=>vxMic(e.data);
+  }catch(e){vxStop();if(e&&e.name==='NotSupportedError')VX.ok=false;}finally{VX.busy=false;}
+}
+function vxMic(d){ // a fiftieth of a second from your mic
+  const t=micTrack();VX.got=performance.now();if(!t||!t.enabled||me.mic===false){VX.zero=0;return;}
+  let m=0,e=0;for(const x of d){const a=x<0?-x:x;if(a>m)m=a;e+=x*x;}
+  if(m===0)VX.zero+=d.length/ac.sampleRate;else{VX.zero=0;VX.tries=0;}
+  if(Math.sqrt(e/d.length)>0.004)VX.open=0.5;else VX.open-=d.length/ac.sampleRate; // only while you are talking
+  if(VX.open<=0||!links.size||!friends.size||!VX.enc||VX.enc.state!=='configured')return;
+  const a=new AudioData({format:'f32-planar',sampleRate:ac.sampleRate,numberOfFrames:d.length,numberOfChannels:1,timestamp:VX.t,data:d});VX.t+=Math.round(d.length/ac.sampleRate*1e6);VX.enc.encode(a);a.close();
+}
+setInterval(()=>{
+  if(VX.out.length&&links.size){const m={id:'~vx',f:myId,n:VX.n++,d:VX.out,b:[...friends].filter(([,f])=>isBlocked(f.uid)).map(([id])=>id)};VX.out=[];VX.sent++;for(const c of links)if(c.open)c.send(m);}
+},80);
+setInterval(()=>{ // keeps the mic alive: some headsets hand over a silent one when VR opens or after a sleep
+  if(!VX.ok||me.mic===false||!voice||document.hidden)return;const now=performance.now();if(VX.of!==voice){vxStart();return;}
+  if(!ac||ac.state!=='running'){VX.got=now;return;}
+  if((VX.zero>5||now-VX.got>5000)&&now>VX.next){VX.tries++;VX.next=now+Math.min(60000,5000*2**VX.tries);VX.plain=VX.tries%2===1;voiceRestart();}
+},1000);
+function voiceRestart(){
+  const v=voice;vxStop();voice=null;MICBAR.stop();if(v)for(const t of v.getTracks()){t.onended=null;t.stop();}for(const c of ringing.values())c.close();ringing.clear();
+  voiceAsked=null;return voiceStart();
+}
+function vxHear(d,late){ // someone is talking
+  const f=friends.get(d.f);if(!f||!ac||!VX.ok||isBlocked(f.uid)||!Array.isArray(d.d)||d.d.length>25||(Array.isArray(d.b)&&d.b.includes(myId)))return;
+  let h=VX.heard.get(d.f);
+  if(!h||h.dec.state==='closed'){
+    if(h)vxDrop(d.f);const vol=ac.createGain(),pan=ac.createPanner();pan.panningModel='HRTF';pan.distanceModel='inverse';pan.rolloffFactor=0;vol.gain.value=0;vol.connect(pan);pan.connect(ac.destination);
+    h={vol,pan,next:0,t:0,n:-1,late:0.12,played:0};h.dec=new AudioDecoder({output:a=>vxPlay(h,a),error:()=>{}});h.dec.configure({codec:'opus',sampleRate:48000,numberOfChannels:1});VX.heard.set(d.f,h);
+  }
+  if(fin(d.n)){if(d.n<=h.n&&h.n-d.n<50)return;h.n=d.n;} // arrived out of order
+  h.late=late?0.3:0.12;
+  for(const q of d.d){if(typeof q!=='string'||q.length>1600)return;try{h.dec.decode(new EncodedAudioChunk({type:'key',timestamp:h.t,data:un64(q)}));}catch(e){return;}h.t+=40000;}
+}
+function vxPlay(h,a){
+  const n=a.numberOfFrames,b=ac.createBuffer(1,n,a.sampleRate);try{a.copyTo(b.getChannelData(0),{planeIndex:0,format:'f32-planar'});}catch(e){a.close();return;}a.close();
+  const now=ac.currentTime;if(h.next<now+0.01)h.next=now+h.late;else if(h.next>now+1.2)return; // too far behind: skip to catch up
+  const s=ac.createBufferSource();s.buffer=b;s.connect(h.vol);s.start(h.next);h.next+=b.duration;h.played++;
+}
+function vxDrop(id){const h=VX.heard.get(id);if(!h)return;VX.heard.delete(id);h.vol.disconnect();h.pan.disconnect();try{h.dec.close();}catch(e){}}
 const inApp=/[?&]app=1/.test(location.search)||!!window.getDigitalGoodsService; // the installed app, not the browser
 function voiceHelp(){
-  if(voiceState==='ON')return ['YOUR VOICE: '+'|'.repeat(MICBAR.level)];
+  if(voiceState==='ON')return ['YOUR VOICE: '+'|'.repeat(MICBAR.level),'NO LINES WHEN YOU TALK?','LEAVE ANY PARTY OR CALL,','THEN PRESS 1'];
   if(voiceState==='ASKING')return inApp?['YOUR HEADSET IS ASKING.','CHOOSE ALLOW. IF YOU CAN\'T','SEE IT, PRESS 1 AGAIN']:['THE HEADSET IS ASKING.','PRESS 1 AGAIN TO LEAVE VR,','THEN TAP ALLOW'];
   if(voiceState==='BLOCKED')return ['ALLOW THE MICROPHONE FOR','MONKSTER IN YOUR QUEST','SETTINGS, THEN PRESS 1'];
   if(voiceState==='NO MIC FOUND')return ['CHECK YOUR HEADSET MIC,','THEN PRESS 1'];
@@ -2280,7 +2336,7 @@ function voiceStart(){
   if(voice)return Promise.resolve();if(voiceAsked)return voiceAsked;
   voiceState='ASKING';voiceSince=performance.now();show();
   const media=navigator.mediaDevices;
-  return voiceAsked=(media?media.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}):Promise.reject(new Error('none'))).then(v=>{
+  return voiceAsked=(media?media.getUserMedia({audio:VX.plain?true:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}):Promise.reject(new Error('none'))).then(v=>{
     if(voice){for(const t of v.getTracks())t.stop();return;} // already answered another time
     voice=v;micOK=true;const t=micTrack();t.enabled=me.mic!==false;voiceState=t.enabled?'ON':'OFF';
     for(const c of ringing.values())c.close();ringing.clear(); // ring everyone again with the working mic
@@ -2289,7 +2345,8 @@ function voiceStart(){
   },e=>{if(voice)return;voiceState=e.name==='NotFoundError'||e.name==='NotReadableError'?'NO MIC FOUND':'BLOCKED';}).then(()=>{voiceAsked=null;show();});
 }
 async function voiceSet(on){
-  me.mic=on;saveMe();
+  if(on&&voice&&micTrack()&&micTrack().enabled)return voiceRestart(); // pressed while it is on already: start the mic afresh
+  me.mic=on;me.mv=1;saveMe();
   if(on&&!voice){
     const s_=renderer.xr.isPresenting&&renderer.xr.getSession();
     if(voiceAsked&&performance.now()-voiceSince>1500){if(inApp)voiceAsked=null;else if(s_){s_.end();return;}} // the app asks again; in the browser it can only be answered outside VR
@@ -2319,7 +2376,7 @@ const MICBAR={level:0,node:null,data:null,src:null,
 };
 setInterval(()=>MICBAR.look(),200);
 function voiceRing(pid){
-  if(!voice||!peer||!pid||pid===peer.id||ringing.has(pid))return;
+  if(VX.ok||!voice||!peer||!pid||pid===peer.id||ringing.has(pid))return;
   const c=peer.call(pid,voice);if(!c)return;
   ringing.set(pid,c);c.on('close',()=>ringing.delete(pid));c.on('error',()=>ringing.delete(pid));
 }
@@ -2349,13 +2406,14 @@ function voiceDrop(pid){
   h.src.disconnect();h.vol.disconnect();h.pan.disconnect();h.el.srcObject=null;
 }
 function voicePlace(){
+  for(const [id,h] of VX.heard){const f=friends.get(id);if(!f){vxDrop(id);continue;}place(h.pan,f.bodyF.position);h.vol.gain.value=isBlocked(f.uid)?0:1.4*Math.max(0.35,Math.min(1.5,6/(3+f.bodyF.position.distanceTo(rig.position))))*EARS[(me.ear||2)-1][1];}
   for(const [pid,h] of heard){
     let f=null;for(const q of friends.values())if(q.pid===pid)f=q;
     const ear=EARS[(me.ear||2)-1][1];h.vol.gain.value=1.4*ear;
     if(f){place(h.pan,f.bodyF.position);h.vol.gain.value=isBlocked(f.uid)?0:Math.max(0.35,Math.min(1.5,6/(3+f.bodyF.position.distanceTo(rig.position))))*ear;}
   }
 }
-function voiceEnd(){for(const c of ringing.values())c.close();ringing.clear();for(const pid of [...heard.keys()]){heard.get(pid).c.close();voiceDrop(pid);}}
+function voiceEnd(){for(const id of [...VX.heard.keys()])vxDrop(id);for(const c of ringing.values())c.close();ringing.clear();for(const pid of [...heard.keys()]){heard.get(pid).c.close();voiceDrop(pid);}}
 function leave(){
   voiceEnd();relayStop();
   clearTimeout(netTimer);clearTimeout(JOIN.timer);clearTimeout(JOIN.back);if(peer){const p=peer;peer=null;p.destroy();}
@@ -2426,9 +2484,9 @@ window.setInterval(()=>{
 function retry(){if(!netRoom)return;JOIN.fails++;JOIN.open=false;status('Reconnecting...');clearTimeout(netTimer);netTimer=setTimeout(()=>join(netRoom),1500+Math.random()*2500);}
 function roomFull(){const code=netRoom;leave();netRoom='';status('Room '+code+' is full (10 players)');}
 // ---- the backup route: when two players' internet won't let them connect directly, messages go through a free public message service.
-// They are scrambled with the room code first, and the service only sees a jumbled room name. Voices never go this way.
+// They are scrambled with the room code first, and the service only sees a jumbled room name. 
 const RL={ws:null,up:false,room:'',key:null,base:'',host:false,guest:false,prio:0,hid:'',conns:new Map(),timers:[],run:0};
-const RL_URL=window.RELAY_URL||'wss://broker.emqx.io:8084/mqtt',RL_ONCE=/^~(mod|report|ddo|188do|vdo|noise|full|hi|ok|bye)$/;
+const RL_URL=window.RELAY_URL||'wss://broker.emqx.io:8084/mqtt',RL_ONCE=/^~(vx|mod|report|ddo|188do|vdo|noise|full|hi|ok|bye)$/;
 const u8=t=>new TextEncoder().encode(t),hash=async t=>new Uint8Array(await crypto.subtle.digest('SHA-256',u8(t)));
 function mqttOpen(url,topics,onUp,onMsg,onDown){
   let ws,buf=new Uint8Array(0),ping=0,dead=false;
@@ -2462,7 +2520,7 @@ async function unseal(b,key){try{const l=JSON.parse(new TextDecoder().decode(awa
 function relayLink(topic){
   const c={relay:true,open:true,h:{},once:[],last:new Map(),heard:Date.now(),sent:0,
     on(e,f){c.h[e]=f;},
-    send(d){if(RL_ONCE.test(d.id))c.once.push(d);else c.last.set(d.id+(d.z||''),d);}, // where people are: only the newest matters
+    send(d){if(RL_ONCE.test(d.id)){c.once.push(d);if(c.once.length>80)c.once.splice(0,40);}else c.last.set(d.id+(d.z||''),d);}, // where people are: only the newest matters
     flush(){const list=[...c.once,...c.last.values()],now=Date.now();if(!list.length&&now-c.sent<2000)return;c.once=[];c.last.clear();c.sent=now;const run=RL.run,key=RL.key;seal(list,key).then(b=>{if(run===RL.run&&RL.ws)RL.ws.pub(topic,b);});},
     take(list){c.heard=Date.now();for(const d of list)if(d&&typeof d.id==='string'){if(d.id==='~bye')return c.drop();if(c.open&&c.h.data)c.h.data(d);}},
     drop(){if(!c.open)return;c.open=false;if(c.h.close)c.h.close();},
@@ -2535,6 +2593,7 @@ function wire(c){
       if(tale){if(!leader())tale(d);}else if(leader())wish();
       return;
     }
+    if(d.id==='~vx'){if(isHost)for(const o of links)if(o!==c&&o.open)o.send(d);if(d.f!==myId)vxHear(d,!!c.relay);return;}
     if(d.id==='~report'){reportHeard(d);if(isHost)for(const o of links)if(o!==c&&o.open)o.send(d);return;}
     if(d.id==='~mod'){ // a hammer landed
       if(!Object.prototype.hasOwnProperty.call(HAMMERS,d.u)||!HAMMERS[d.u].includes(d.act))return;
@@ -2581,7 +2640,7 @@ function receive(d){
   if(name!==f.name){
     f.name=name;f.body.label=name;drawPlate(f.body);
   }
-  const col=colours[d.c]||colours[0];f.hideF.color.setHex(col[1]);f.skinF.color.setHex(col[1]).lerp(new THREE.Color(0x8a8f99),0.4);
+  const col=colOf(d.c);f.hideF.color.setHex(col);f.skinF.color.setHex(col).lerp(new THREE.Color(0x8a8f99),0.4);
   f.uid=String(d.u||'').slice(0,8);if(f.uid&&!isBlocked(f.uid))MOD2.met.set(f.uid,plain(name));
   if(!fresh&&f.target&&!isBlocked(f.uid))punched(f.target,d,netClock-f.seen);
   if(Array.isArray(d.w)&&d.w.length===3&&d.w.every(Number.isFinite)){if(f.eatAt===undefined)f.eatAt=netClock-Math.max(0,Math.min(4,d.w[0]));}else f.eatAt=undefined;
@@ -2648,7 +2707,7 @@ function netTick(dt){
   if(sendWait>0||!links.size)return;
   sendWait=1/15;
   const r=x=>Math.round(x*1000)/1000,q=me4.position;
-  const d={id:myId,u:me.pid,g:shielded()||(inPark(rig.position.x)&&PARK.t<=3)||(inRoam(rig.position.x)&&RO.grace>0)?1:0,l:lit&&battery>0?1:0,pid:peer&&peer.id,n:me.name,k:me.tokens,c:me.colour,a:offGround(),m:L2.state==='chase'?Math.round(L2.z*10)/10:null,w:EAT.t>=0?[r(EAT.t),r(EAT.at.x),r(EAT.at.z)]:0,o:[shownLook().hat,shownLook().fit,me.badge,shownLook().face,me.owner,me.hammer,me.dev],f:MODS.pads.some(Boolean)?MODS.pads.map(q=>q&&q.map(r)):0,p:[r(q.x),r(q.y),r(q.z),r(me4.rotation.y)],
+  const d={id:myId,u:me.pid,g:shielded()||(inPark(rig.position.x)&&PARK.t<=3)||(inRoam(rig.position.x)&&RO.grace>0)?1:0,l:lit&&battery>0?1:0,pid:peer&&peer.id,v:voice&&micTrack()&&micTrack().enabled?1:0,n:me.name,k:me.tokens,c:myCol(),a:offGround(),m:L2.state==='chase'?Math.round(L2.z*10)/10:null,w:EAT.t>=0?[r(EAT.t),r(EAT.at.x),r(EAT.at.z)]:0,o:[shownLook().hat,shownLook().fit,me.badge,shownLook().face,me.owner,me.hammer,me.dev],f:MODS.pads.some(Boolean)?MODS.pads.map(q=>q&&q.map(r)):0,p:[r(q.x),r(q.y),r(q.z),r(me4.rotation.y)],
     h:hands.map(h=>[...h.mesh.position.toArray(),...h.mesh.quaternion.toArray(),h.bend,h.squeeze].map(r))};
   for(const c of links)if(c.open)c.send(d);
 }
@@ -4153,7 +4212,7 @@ function mimicShare(dt,extra){
   for(const c of links)if(c.open)c.send(msg);
 }
 function mimicDress(c,o){
-  const f=MIMIC.f,col=(colours[c]||colours[0])[1];f.hideF.color.setHex(col);f.skinF.color.setHex(col).lerp(new THREE.Color(0x8a8f99),0.4);
+  const f=MIMIC.f,col=colOf(c);f.hideF.color.setHex(col);f.skinF.color.setHex(col).lerp(new THREE.Color(0x8a8f99),0.4);
   wear(f.body,lookFrom(o));
   MIMIC.c=c;MIMIC.o=o;
 }
@@ -6342,7 +6401,7 @@ const ARCHES=[
 // every arch is the start of a corridor you walk all the way down: straight on, round two corners, and out of a doorway in that map.
 // door: where it comes out, hz: the way you are walking when you do, sx: which way the long middle stretch runs
 Object.assign(ARCHES[0],{zone:'forest',door:[0,5.86],hz:-1,sx:-1});Object.assign(ARCHES[1],{zone:'arena',door:[IX,39.5],hz:-1,sx:-1});
-Object.assign(ARCHES[2],{zone:'park',door:[PX,-49.8],hz:1,sx:-1});Object.assign(ARCHES[3],{zone:'mall',door:[M,16.85],hz:-1,sx:1});Object.assign(ARCHES[4],{zone:'roam',door:[5000,170],hz:-1,sx:-1});
+Object.assign(ARCHES[2],{zone:'park',door:[PX,-49.8],hz:1,sx:-1});Object.assign(ARCHES[3],{zone:'mall',door:[M,16.85],hz:-1,sx:1});Object.assign(ARCHES[4],{zone:'roam',door:[5000,197],hz:-1,sx:-1});
 for(const q of ARCHES){q.dx=Math.sin(q.phi);q.dz=-Math.cos(q.phi);q.tx=-q.dz;q.tz=q.dx;
   const r0=LR+AD,r1=r0+3,A=[q.dx*r0,q.dz*r0],B=[q.dx*r1,q.dz*r1],C=[B[0],B[1]+Math.sign(q.dz)*5],D=[C[0]+q.sx*12,C[1]],E=[D[0],D[1]+q.hz*[5.32,5,5,5,5][ARCHES.indexOf(q)]];q.line=[A,B,C,D,E];
   q.off=[q.door[0]-E[0],q.door[1]-E[1]];} // from the copy at this end to the copy at the far end
@@ -6903,7 +6962,7 @@ function gameTick(dt){
   for(const [id,f] of friends){
     const hot=live&&INF.out.has(id)&&f.bodyF.position.x<-700;
     if(hot){f.hot=true;f.hideF.color.setHex(HOT);f.skinF.color.setHex(0xff8a50);}
-    else if(f.hot){f.hot=false;const col=(colours[f.target&&f.target.c]||colours[0])[1];f.hideF.color.setHex(col);f.skinF.color.setHex(col).lerp(new THREE.Color(0x8a8f99),0.4);}
+    else if(f.hot){f.hot=false;const col=colOf(f.target&&f.target.c);f.hideF.color.setHex(col);f.skinF.color.setHex(col).lerp(new THREE.Color(0x8a8f99),0.4);}
   }
 }
 function enterArena(){INF.sign='';INF.greet=true;}
@@ -7019,16 +7078,18 @@ const rBOX=new THREE.BoxGeometry(1,1,1),rCYL=new THREE.CylinderGeometry(1,1,1,12
 await tick(0.9956);
 // ---- the lab ----
 const lmap=(T,v)=>{for(let i=1;i<T.length;i++)if(v<=T[i][0]||i===T.length-1){const [a,A]=T[i-1],[b,B]=T[i];return A+(v-a)*(B-A)/(b-a);}};
-const LMX=v=>lmap([[-36,-51],[-20,-28],[-14,-20],[-12,-17],[-8,-11],[-6,-9],[-2,-3],[2,3],[6,9],[8,11],[12,17],[24,34],[36,51]],v),LMZ=v=>lmap([[72,72],[80,83],[85,91],[90,98],[100,112],[104,117],[113,131],[122,145],[126,150],[140,170]],v);
-const LABR=[ // the 15 rooms, then the corridors: x0,x1,z0,z1,height
-  ['hall',-8,8,126,140,4.6],['main',-36,-14,104,122,4.6],['chem',-14,-2,113,122,3.3],['store',-14,-2,104,113,3.3],['scope',2,12,113,122,3.3],['cold',2,12,104,113,3.3],['tubes',12,36,104,122,5],
+const LMX=v=>lmap([[-36,-50],[-20,-28],[-14,-20],[-12,-17],[-8,-11],[-6,-9],[-2,-3],[2,3],[6,9],[8,11],[12,17],[24,34],[36,50]],v),LMZ=v=>lmap([[72,72],[80,83],[85,91],[90,98],[100,112],[104,117],[113,131],[122,145],[126,150],[226,177],[240,197]],v);
+const LABR=[ // the first 15 rooms, then the corridors: x0,x1,z0,z1,height
+  ['hall',-8,8,226,240,4.6],['main',-36,-14,104,122,4.6],['chem',-14,-2,113,122,3.3],['store',-14,-2,104,113,3.3],['scope',2,12,113,122,3.3],['cold',2,12,104,113,3.3],['tubes',12,36,104,122,5],
   ['comp',-36,-20,90,100,3.3],['ward',-36,-20,80,90,3.3],['atrium',-12,12,80,100,7],['wash',-20,-12,90,100,3.3],['drums',-20,-12,80,90,3.3],['servers',12,24,90,100,3.3],['office',12,24,80,90,3.3],['hangar',24,36,80,100,5.2],
   ['c1',-36,36,122,126,3.2],['c2',-2,2,104,122,3.2],['c3',-36,36,100,104,3.2],['c4',-6,6,72,80,3.6]
-].map(([id,x0,x1,z0,z1,h])=>({id,x0:LMX(x0),x1:LMX(x1),z0:LMZ(z0),z1:LMZ(z1),h:h>4?h+0.6:h,lamps:[]}));
+].map(([id,x0,x1,z0,z1,h])=>({id,x0:LMX(x0),x1:LMX(x1),z0:LMZ(z0),z1:LMZ(z1),h:h>4?h+0.6:h,lamps:[]})).concat([ // five more, already in metres, and two corridors between them
+  ['food',-50,-3,150,172,4.2],['cells',3,27,150,172,3.6],['theatre',27,50,150,172,4.2],['power',-50,-11,177,197,5.6],['plants',11,50,177,197,4.8],['c5',-50,50,172,177,3.2],['c6',-3,3,150,172,3.2]
+].map(([id,x0,x1,z0,z1,h])=>({id,x0,x1,z0,z1,h,lamps:[]})));
 const LABD=[ // doors: middle, and which way the wall runs. The last number: 1 = always open
-  [0,126,'x'],[-25,122,'x'],[-8,122,'x'],[7,122,'x'],[24,122,'x'],[0,122,'x',1],[-8,104,'x'],[7,104,'x'],[-25,104,'x'],[24,104,'x'],[0,104,'x',1],[-28,100,'x'],[-16,100,'x'],[0,100,'x'],[18,100,'x'],[30,100,'x'],
-  [-28,90,'x'],[-16,90,'x'],[18,90,'x'],[-12,85,'z'],[12,85,'z'],[-20,85,'z'],[24,85,'z'],[0,80,'x'],[0,72,'x'],[0,140,'x',2]
-].map(([x,z,ax,free],i)=>({x:Math.round(LMX(x)),z:Math.round(LMZ(z)),ax,free:!!free,i,open:0,w:free===2?1.52:free?1.94:1,h:free===2?2.86:free?2.9:2.5}));
+  [0,226,'x'],[-25,122,'x'],[-8,122,'x'],[7,122,'x'],[24,122,'x'],[0,122,'x',1],[-8,104,'x'],[7,104,'x'],[-25,104,'x'],[24,104,'x'],[0,104,'x',1],[-28,100,'x'],[-16,100,'x'],[0,100,'x'],[18,100,'x'],[30,100,'x'],
+  [-28,90,'x'],[-16,90,'x'],[18,90,'x'],[-12,85,'z'],[12,85,'z'],[-20,85,'z'],[24,85,'z'],[0,80,'x'],[0,72,'x'],[0,240,'x',2]
+].map(([x,z,ax,free],i)=>[Math.round(LMX(x)),Math.round(LMZ(z)),ax,free]).flatMap((q,i)=>i===23?[[0,150,'x',1],[0,172,'x',1],[-38,150,'x'],[-14,150,'x'],[-38,172,'x'],[-14,172,'x'],[15,150,'x'],[15,172,'x'],[38,150,'x'],[38,172,'x'],[-30,177,'x'],[-11,184,'z'],[30,177,'x'],[11,187,'z'],q]:[q]).map(([x,z,ax,free],i)=>({x,z,ax,free:!!free,i,open:0,w:free===2?1.52:free?1.94:1,h:free===2?2.86:free?2.9:2.5}));
 const labBlock=[]; // where furniture stands, so the monster walks round it
 const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
 {
@@ -7040,7 +7101,7 @@ const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
   for(const r of LABR){const w=r.x1-r.x0,d=r.z1-r.z0,nx=Math.max(1,Math.round(w/6)),nz=Math.max(1,Math.round(d/6));for(let i=0;i<nx;i++)for(let k=0;k<nz;k++){const q=rr(),x=r.x0+w*(i+0.5)/nx,z=r.z0+d*(k+0.5)/nz,along=w>=d,state=(nx*nz===1||q<0.42)?'on':q<0.6?'flick':q<0.8?'hang':'dead';
       if(state==='on')r.lamps.push({x,y:r.h-0.2,z,i:0.62+rr()*0.25,c:cool,f:0});if(state==='flick')r.lamps.push({x,y:r.h-0.2,z,i:0.85,c:cool,f:1+Math.floor(rr()*2)});hang.push({r,x,z,along,state,f:state==='flick'?r.lamps[r.lamps.length-1].f:0});}}
   const TB=LABR.find(r=>r.id==='tubes');for(const x of tubeX)for(const z of [123,131])TB.lamps.push({x,y:1.7,z,i:0.32,c:[0.25,1,0.5],f:0});
-  LABR[0].lamps.push({x:0,y:2.5,z:168.6,i:0.8,c:[0.35,1,0.5],f:0});LABR.find(r=>r.id==='c4').lamps.push({x:0,y:3,z:73,i:0.7,c:[1,0.55,0.25],f:0});
+  LABR.find(r=>r.id==='plants').lamps.push(...[18,26,34,42].flatMap(x=>[182,192].map(z=>({x,y:2.6,z,i:0.75,c:[0.85,0.3,1],f:0}))));LABR[0].lamps.push({x:0,y:2.5,z:195.6,i:0.8,c:[0.35,1,0.5],f:0});LABR.find(r=>r.id==='c4').lamps.push({x:0,y:3,z:73,i:0.7,c:[1,0.55,0.25],f:0});
   await tick(0.9957);
   // ---- what it is made of ----
   const dirt=['58,48,30','40,44,34','70,60,44'];
@@ -7087,7 +7148,7 @@ const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
   const paper=(r,n)=>{for(let i=0;i<n;i++)box(r.x0+0.6+rr()*(r.x1-r.x0-1.2),0.008+i*0.0004,r.z0+0.6+rr()*(r.z1-r.z0-1.2),0.21,0.003,0.3,[0.7,0.68,0.6],rr()*6);};
   const R=id=>cur=LABR.find(r=>r.id===id),H=Math.PI/2;
   await tick(0.99585);((bench,shelf,drum,crate,chairP,bed,rack,screenP,box,cyl,block,paper,box_,cyl_)=>{
-  let r=R('hall');box(-5.4,0.55,135,1,1.1,5,white,0,{solid:true});box(-5.4,1.12,135,1.2,0.05,5.2,[0.2,0.22,0.23]);block(-5.4,135,1.5,5.4);screenP(-5.4,1.14,134,H,true);screenP(-5.4,1.14,136,H,false);chairP(-6.7,134.4,H);chairP(-3,129,1,true);paper(r,14);crate(5.6,0,127.6,0.9,0.3);
+  let r=R('hall');box(-5.4,0.55,235,1,1.1,5,white,0,{solid:true});box(-5.4,1.12,235,1.2,0.05,5.2,[0.2,0.22,0.23]);block(-5.4,235,1.5,5.4);screenP(-5.4,1.14,234,H,true);screenP(-5.4,1.14,236,H,false);chairP(-6.7,234.4,H);chairP(-3,229,1,true);paper(r,14);crate(5.6,0,227.6,0.9,0.3);
   r=R('main');for(const z of [108,113,118])for(const x of [-31,-20.6])bench(x,z,5.4,0);bench(-35.3,113,7,H);chairP(-27,109,2,true);chairP(-22,115,0.6);chairP(-31,110.4,2.4);shelf(-15,107.6,3,H);shelf(-15,118.6,3,H);paper(r,26);
   r=R('chem');bench(-8,113.8,8,Math.PI);bench(-13.2,118,5,H);shelf(-2.6,118,4,H);paper(r,8);chairP(-7,117,1.2);
   r=R('store');shelf(-13.4,108.5,6,H);shelf(-10.5,109,4,H);shelf(-5.4,109,4,H);shelf(-2.6,108.5,6,H);crate(-8.4,0,111.8,0.7,0.4);crate(-7.5,0,112.1,0.6,1);
@@ -7104,8 +7165,25 @@ const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
   r=R('hangar');for(const [x,y,z,s] of [[34,0,98,1.4],[34.2,1.4,98,1],[32.4,0,98.4,1.1],[34.4,0,96.4,1],[25.6,0,81.6,1.2],[34.6,0,82,1.3],[33.2,0,81.6,1],[34.4,1.3,82,0.9]])crate(x,y,z,s,rr()*0.6);drum(26,98.6,[0.2,0.35,0.3]);drum(26.8,98.9,[0.2,0.35,0.3]);
   r=R('c1');for(const x of [-33,-17,15.6,33])drum(x,rr()<0.5?122.7:125.3,[0.5,0.42,0.12]);paper(r,20);r=R('c3');crate(-34.6,0,103.2,0.9,0.2);chairP(9,102,1,true);chairP(-12,101.4,4,true);paper(r,20);r=R('c4');crate(-4.9,0,78.8,1,0.3);crate(4.8,0,74,1.1,0.1);
   // a bit more in the extra space
-  r=R('main');bench(-31,120.6,5,0);bench(-20.6,120.6,4,0);bench(-20.6,105.4,4,0);drum(-15.2,113,[0.2,0.35,0.6]);chairP(-24,118,1,true);r=R('hangar');for(const [x,z,q] of [[33.4,91,1.3],[34.7,91.6,1],[34.7,90,1.2],[33.8,89,1.1]])crate(x,0,z,q,rr());drum(29.6,84,[0.5,0.2,0.12],true);r=R('comp');bench(-30.5,91,7,0,'comp');r=R('atrium');crate(-10.4,0,88,1.2,0.4);crate(-10.6,0,89.6,0.9,1.2);drum(10.6,88,[0.62,0.5,0.1]);drum(10.4,87,[0.62,0.5,0.1],true);r=R('hall');crate(-6.6,0,128,1,0.7);crate(6.2,0,137,1.1,0.2);chairP(3,136,2,true);
+  r=R('main');bench(-31,120.6,5,0);bench(-20.6,120.6,4,0);bench(-20.6,105.4,4,0);drum(-15.2,113,[0.2,0.35,0.6]);chairP(-24,118,1,true);r=R('hangar');for(const [x,z,q] of [[33.4,91,1.3],[34.7,91.6,1],[34.7,90,1.2],[33.8,89,1.1]])crate(x,0,z,q,rr());drum(29.6,84,[0.5,0.2,0.12],true);r=R('comp');bench(-30.5,91,7,0,'comp');r=R('atrium');crate(-10.4,0,88,1.2,0.4);crate(-10.6,0,89.6,0.9,1.2);drum(10.6,88,[0.62,0.5,0.1]);drum(10.4,87,[0.62,0.5,0.1],true);r=R('hall');crate(-6.6,0,227.6,1,0.7);crate(6.2,0,237,1.1,0.2);chairP(3,236,2,true);
   })((x,z,l,ry,w)=>bench(LMX(x),LMZ(z),l*1.32,ry,w),(x,z,l,ry)=>shelf(LMX(x),LMZ(z),l*1.3,ry),(x,z,c,d)=>drum(LMX(x),LMZ(z),c,d),(x,y,z,q,ry)=>crate(LMX(x),y,LMZ(z),q*1.1,ry),(x,z,ry,d)=>chairP(LMX(x),LMZ(z),ry,d),(x,z,ry)=>bed(LMX(x),LMZ(z),ry),(x,z,ry)=>rack(LMX(x),LMZ(z),ry),(x,y,z,ry,on)=>screenP(LMX(x),y,LMZ(z),ry,on),(x,y,z,...a)=>box(LMX(x),y,LMZ(z),...a),(x,y,z,...a)=>cyl(LMX(x),y,LMZ(z),...a),(x,z,w,d)=>block(LMX(x),LMZ(z),w,d),(r,n)=>paper(r,Math.round(n*1.6)),box,cyl);
+  // ---- the five new rooms, measured in real metres ----
+  await tick(0.99588);{
+  let r=R('food');const table=(x,z)=>{box(x,0.74,z,4.6,0.07,0.9,[0.5,0.52,0.48],0,{solid:true});for(const e of [-1.7,1.7])box(x+e,0.36,z,0.1,0.72,0.7,steel);for(const e of [-0.85,0.85]){box(x,0.44,z+e,4.4,0.06,0.34,[0.3,0.36,0.42],0,{solid:true});for(const q of [-1.7,1.7])box(x+q,0.22,z+e,0.07,0.42,0.28,steel);}for(let a=-1.9;a<2;a+=0.8)if(rr()<0.5){if(rr()<0.6)cyl(x+a,0.8,z+(rr()-0.5)*0.4,0.13,0.03,[0.75,0.75,0.7]);else cyl(x+a,0.84,z+(rr()-0.5)*0.4,0.04,0.13,glassC[Math.floor(rr()*5)],{six:true});}block(x,z,4.8,2.3);};
+    for(const x of [-44,-37,-30,-23])for(const z of [156,161,166])if(!(x===-30&&z===161))table(x,z);box(-30.4,0.5,161.4,4.6,0.07,0.9,[0.5,0.52,0.48],0.5,{rz:0.45,solid:true});block(-30.4,161.4,4.4,2.6);
+    box(-6.4,0.55,161,0.9,1.1,13,white,0,{solid:true});box(-6.4,1.12,161,1.1,0.06,13.2,steel);block(-6.4,161,1.4,13.4);for(let z=156;z<167;z+=1.5)cyl(-6.4,1.2,z,0.24,0.14,steel);for(const z of [154,156,166.5,168.4]){box(-3.7,1.05,z,0.8,2.1,1.1,[0.32,0.36,0.38],0,{solid:true});}
+    for(const [x,c] of [[-48,[0.55,0.12,0.1]],[-46.6,[0.12,0.25,0.5]]]){box(x,1,171.4,1.1,2,0.8,c,0,{solid:true});box(x-0.12,1.2,170.99,0.7,1.1,0.02,[0.55,0.85,0.8],0,{lit:[0.35,0.4,0.4,0.7,0]});block(x,171.4,1.4,1.2);}for(const [x,z] of [[-26,158.4],[-34,163.6],[-41,168.6],[-18,153]])chairP(x,z,rr()*6,rr()<0.6);paper(r,34);
+  r=R('cells');const bars=(x0,z0,x1,z1)=>{const l=Math.hypot(x1-x0,z1-z0),n=Math.round(l/0.24);for(let i=0;i<=n;i++)cyl(x0+(x1-x0)*i/n,1.4,z0+(z1-z0)*i/n,0.022,2.8,[0.3,0.32,0.33],{six:true});for(const y of [0.12,1.3,2.74])box((x0+x1)/2,y,(z0+z1)/2,Math.abs(x1-x0)+0.05,0.06,Math.abs(z1-z0)+0.05,[0.26,0.28,0.29]);B.solid([x0,0,z0,x1,0,z1,x1,3.4,z1]);B.solid([x0,0,z0,x1,3.4,z1,x0,3.4,z0]);block((x0+x1)/2,(z0+z1)/2,Math.abs(x1-x0)+0.4,Math.abs(z1-z0)+0.4);};
+    for(const [fx,wx] of [[8.5,3],[21.5,27]])for(let k=0;k<4;k++){const z0=151.5+k*5,e=wx<fx?1:-1;bars(fx,z0,fx,z0+1.6);bars(fx,z0+3.4,fx,z0+5);if(k)bars(wx+e*0.1,z0,fx,z0);
+      for(let i=0;i<8;i++)cyl(fx-e*0.0+e*(0.1+i*0.2)*0.8,1.3,z0+1.6-(0.1+i*0.2)*0.55,0.02,2.5,[0.36,0.3,0.24],{six:true});box(wx+e*0.6,0.42,z0+2.5,0.9,0.1,2,steel,0,{solid:true});box(wx+e*0.6,0.5,z0+2.5,0.8,0.08,1.9,[0.42,0.38,0.3]);block(wx+e*0.6,z0+2.5,1.1,2.1);cyl(wx+e*3.4,0.2,z0+0.6,0.17,0.4,[0.4,0.42,0.42]);}
+    screenP(15,0.86,163,0,true);box(15,0.42,163,1.8,0.84,0.7,white,0,{solid:true});block(15,163,2.2,1.2);chairP(15,161.8,3,true);paper(r,16);
+  r=R('theatre');for(const z of [157,166])for(const x of [33.5,43]){box(x,0.86,z,0.75,0.12,2.1,[0.45,0.58,0.55],0,{solid:true});box(x,0.4,z,0.3,0.8,0.5,steel,0,{solid:true});box(x,0.03,z,0.8,0.05,1.1,steel);block(x,z,1.3,2.6);cyl(x+0.5,3.5,z,0.03,1.4,steel,{six:true});cyl(x,2.72,z,0.55,0.16,white);cyl(x,2.63,z,0.48,0.02,[1,1,1],{lit:z<160?[1.1,1.2,1.1]:[0.12,0.13,0.13,1.2,0]});r.lamps;box(x-1.3,0.8,z+0.3,0.7,0.04,0.5,steel);for(const a of [-0.3,0.3])cyl(x-1.3+a,0.4,z+0.3,0.02,0.8,steel,{six:true});for(let i=0;i<4;i++)box(x-1.5+i*0.13,0.83,z+0.3,0.02,0.01,0.22,[0.85,0.88,0.9],rr());screenP(x+1.2,1.2,z-0.6,-0.6,rr()<0.6);cyl(x+1.2,0.6,z-0.6,0.03,1.2,steel,{six:true});}
+    shelf(49.6,157,5,-H);shelf(49.6,166,5,-H);bench(30,153,3.4,0);bed(29,169.4,0);paper(r,12);
+  r=R('power');for(const x of [-44,-35.5,-24]){const c=[[0.5,0.42,0.1],[0.2,0.36,0.3],[0.42,0.2,0.14]][x===-44?0:x===-24?2:1];box(x,0.25,190,3.4,0.5,6.4,[0.24,0.25,0.26],0,{solid:true});cyl(x,1.75,190,1.35,5.4,c,{rx:H,solid:true});for(const e of [-2,0,2])cyl(x,1.75,190+e,1.42,0.22,steel,{rx:H});box(x,3.2,190,0.9,0.5,1.6,steel);cyl(x,4.4,190,0.2,2.4,[0.5,0.42,0.3]);block(x,190,4,7);for(let i=0;i<4;i++)box(x-0.6+i*0.4,1.2,186.72,0.14,0.14,0.02,i%2?[0.2,1,0.4]:[1,0.3,0.15],0,{lit:[0.3,0.3,0.3,0.6,0.5]});}
+    for(const y of [4.9,4.5])cyl(-31,y,195.9-(y-4.5),0.15,37,[0.5,0.42,0.3],{rz:H});for(const [x,z] of [[-48.4,179.4],[-14.2,194.6]]){cyl(x,1.7,z,1,3.4,[0.4,0.43,0.42],{solid:true});cyl(x,3.5,z,0.8,0.3,steel);block(x,z,2.6,2.6);}for(let i=0;i<5;i++)rack(-44+i*1.3,178,0);drum(-19,195.6,[0.62,0.5,0.1]);drum(-18.2,196,[0.62,0.5,0.1]);drum(-28.6,195.4,[0.45,0.2,0.12],true);crate(-12.4,0,178.6,1,0.3);paper(r,10);
+  r=R('plants');for(const z of [181.2,185.6,190,194.2])for(const x of [19.5,28.5,39.5])if(!(z===181.2&&x===28.5)){box(x,0.4,z,6.4,0.8,1.3,[0.34,0.36,0.36],0,{solid:true});box(x,0.81,z,6.2,0.04,1.1,[0.14,0.1,0.07]);block(x,z,6.8,1.8);for(let a=-2.8;a<=2.8;a+=0.7){if(rr()<0.16)continue;const t=rr(),h=0.4+rr()*1.1,X=x+a,Z=z+(rr()-0.5)*0.5,c=t<0.55?[0.16+rr()*0.1,0.42+rr()*0.2,0.14]:t<0.8?[0.36,0.28,0.12]:[0.3,1,0.6],lit=t<0.8?undefined:[0.7,0.9,0.8];cyl(X,0.8+h/2,Z,0.02,h,[0.2,0.28,0.1],{six:true});for(let k=0;k<6;k++){const g=k*1.05+rr(),u=0.35+rr()*0.6;B.geo('paint',rCONE,rM(X+Math.sin(g)*0.17,0.85+h*u,Z+Math.cos(g)*0.17,0,0,0,1).multiply(new THREE.Matrix4().makeRotationY(g)).multiply(rM(0,0,0,1.15+rr()*0.5,0,0,0.09,0.42,0.03)),c,{lit});}if(t>=0.8)B.geo('paint',rBALL,rM(X,0.86+h,Z,0,0,0,0.11),[0.6,1,0.75],{lit:[1.1,1.1,1.1]});}}
+    for(const x of [18,26,34,42])for(const z of [182,192])box(x,2.9,z,1.6,0.08,0.4,[0.9,0.5,1],0,{lit:[1.2,1,1.3]});shelf(49.5,187,6,-H);drum(47.6,195.4,[0.2,0.35,0.6]);crate(47,0,179.4,1.1,0.5);paper(r,8);
+  r=R('c5');for(const [x,z] of [[-46,173],[-22,176.2],[21,173],[46.5,176]])drum(x,z,[0.5,0.42,0.12],rr()<0.4);crate(-49,0,176,0.9,0.4);chairP(9,174.4,1,true);paper(r,30);r=R('c6');crate(2.2,0,161,0.8,0.3);paper(r,9);}
   // ---- the lamps themselves ----
   for(const q of hang){cur=q.r;const y=q.r.h,L=q.along?[1.3,0.3]:[0.3,1.3],ry=q.along?0:H;
     if(q.state==='hang'){const a=0.5+rr()*0.5,s=rr()<0.5?1:-1,len=1.3,drop=0.35+rr()*0.5,m=rM(q.x,y-drop-Math.sin(a)*len/2,q.z,0,ry,s*a);B.geo('paint',rBOX,m.clone().multiply(rM(0,0,0,0,0,0,len,0.09,0.3)),[0.5,0.52,0.5]);B.geo('paint',rCYL6,m.clone().multiply(rM(0,-0.06,0.07,0,0,H,0.025,1.2,0.025)),[0.25,0.27,0.27]);
@@ -7113,7 +7191,7 @@ const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
     else{box(q.x,y-0.05,q.z,1.35,0.1,0.34,[0.5,0.52,0.5],ry);const lit=q.state==='on'?[1.15,1.35,1.25]:q.state==='flick'?(q.f===1?[0.12,0.13,0.13,1.3,0]:[0.12,0.13,0.13,0,1.3]):null;for(const e of [-0.08,0.08]){const m=rM(q.x,y-0.12,q.z,0,ry,0).multiply(rM(0,0,e,0,0,H,0.026,1.2,0.026));B.geo('paint',rCYL6,m,lit?[1,1,1]:[0.25,0.27,0.27],lit?{lit}:{});}}}
   // ---- the tubes: a steel foot and cap for each, with green water in between ----
   cur=TB;const TUBES=RO_TUBES;for(const z of [123,131])for(const x of tubeX)TUBES.push({x,z,r:1,h:3.3});
-  for(let i=0;i<6;i++){TUBES.push({x:18.7+i*2.1,z:143.3,r:0.55,h:2.2,small:true});TUBES.push({x:38.8+i*2.1,z:143.3,r:0.55,h:2.2,small:true});}for(const x of [18.4,49.6])for(const z of [136,139.2])TUBES.push({x,z,r:0.5,h:2.1,small:true});
+  for(let i=0;i<6;i++){TUBES.push({x:18.7+i*2.1,z:143.3,r:0.55,h:2.2,small:true});TUBES.push({x:38.8+i*2.1,z:143.3,r:0.55,h:2.2,small:true});}for(const x of [18.4,48.8])for(const z of [136,139.2])TUBES.push({x,z,r:0.5,h:2.1,small:true});
   for(const t of TUBES){cyl(t.x,0.2,t.z,t.r*1.14,0.4,steel,{solid:true});cyl(t.x,0.42,t.z,t.r*1.04,0.06,[0.2,1,0.5],{lit:[0.5,1,0.7]});cyl(t.x,t.h+0.55,t.z,t.r*1.14,0.3,steel);cyl(t.x,t.h+0.38,t.z,t.r*1.04,0.05,[0.2,1,0.5],{lit:[0.5,1,0.7]});if(!t.small){cyl(t.x,(t.h+6.3)/2,t.z,0.16,4.9-t.h+0.4,[0.3,0.33,0.34]);box(t.x,0.8,t.z-1.1,0.4,0.3,0.12,blackC);box(t.x,0.82,t.z-1.17,0.3,0.18,0.01,[0.2,0.9,0.5],0,{lit:[0.2,0.2,0.2,0,0.7]});}block(t.x,t.z,t.r*2+0.7,t.r*2+0.7);
     const n=14;for(let i=0;i<n;i++){const a=i/n*6.2832,b=(i+1)/n*6.2832,p=(q,y)=>[t.x+Math.sin(q)*t.r,y,t.z+Math.cos(q)*t.r];B.solid([...p(a,0.4),...p(b,0.4),...p(b,t.h+0.5)]);B.solid([...p(a,0.4),...p(b,t.h+0.5),...p(a,t.h+0.5)]);}}
   await tick(0.9959);RZ.lab.userData.chunks=B.done(RZ.lab,mats);
@@ -7139,14 +7217,16 @@ const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
   for(const q of real)for(let e=0;e<2;e++){q.half[e].updateMatrix();IM.setMatrixAt(q.n*2+e,q.half[e].matrix);}
   // signs
   const say=(t,w,h,bg,fg,x,y,z,ry,g)=>{const m=sign(t,w,h,bg,fg,0,0,0,0);scene.remove(m);m.position.set(x,y,z);m.rotation.y=ry;m.userData.soft=true;g.add(m);return m;};RO_DOORS.say=say;
+  for(const [t,x,z,ry] of [['CANTEEN',-38,149.86,Math.PI],['CANTEEN',-14,172.14,0],['CELLS',15,149.86,Math.PI],['CELLS',15,172.14,0],['OPERATING ROOM',38,149.86,Math.PI],['OPERATING ROOM',38,172.14,0],['POWER',-30,176.86,Math.PI],['PLANTS',30,176.86,Math.PI]])say(t,t.length>9?2.2:1.5,0.36,'#0b1a12','#62ffa0',x,2.85,z,ry,RZ.lab);
   say('DESERT',2.2,0.5,'#1c0f06','#ff9d3c',0,2.95,80.14-8+0.0,0,RZ.lab);say('DESERT >',1.9,0.42,'#1c0f06','#ff9d3c',0,2.86,83.14,0,RZ.lab);say('EXPERIMENTS',2,0.4,'#0b1a12','#62ffa0',34,2.85,145.14,0,RZ.lab);say('EXPERIMENTS',2,0.4,'#0b1a12','#62ffa0',34,2.85,116.86,Math.PI,RZ.lab);say('EXIT TO DESERT',2,0.4,'#1c0f06','#ff9d3c',0,2.85,112.14,0,RZ.lab);
 }
 await tick(0.99595);
 // ---- the desert: open sand at dusk, low rocks all round the edge ----
-const MOUTH=[52,-56],CAVEY=-24,TPATH=[[60,0.4,-30],[55,-1.3,-43],[51,-3.7,-56],[54,-9.8,-71],[49,-15.8,-85],[39,-20.6,-96],[29,-24,-105],[14,-24,-118]],LPATH=[[-14,-24,-125],[-48,-24,-125]],CAV=[25,-145,48,43];
+const MOUTH=[52,-56],CAVEY=-24,TPATH=[[60,0.4,-30],[55,-1.3,-43],[51,-3.7,-56],[54,-9.8,-71],[49,-15.8,-85],[39,-20.6,-96],[29,-24,-105],[14,-24,-118]],LPATH=[[4,-24,-130],[-14,-24,-125],[-48,-24,-125]],CAV=[39.5,-164.5,62.5,62.5];
+const DUNES=[[-60,-22,9.5,36],[-96,-96,13,42],[-24,-92,8,32],[-10,-6,6,28],[88,-138,12,42],[14,-166,10,36],[104,16,8,30],[-104,18,8,32],[-52,-158,11,38],[-60,22,5,22],[60,-184,7,30],[-108,-160,8,30]]; // middle, height, how wide
 function gy(x,z){ // the sand, x from the middle
   let h=0.95*Math.sin(x*0.045+Math.sin(z*0.03)*1.3)*Math.sin(z*0.038+1)+0.4*Math.sin(x*0.11+z*0.07)+0.12*Math.sin(x*0.31-z*0.22);
-  const e=Math.max(Math.abs(x)-112,-(z+70)-120,0);h+=e*0.10;return h*rsm(66,46,z);}
+  const e=Math.max(Math.abs(x)-112,-(z+70)-120,0);h+=e*0.10;for(const q of DUNES){const a=x-q[0],b=z-q[1],d=a*a+b*b,r=q[3]*(1+0.16*Math.sin(Math.atan2(a,b)*3+q[0]));if(d<r*r)h+=q[2]*(0.5+0.5*Math.cos(Math.sqrt(d)/r*Math.PI));}return h*rsm(66,46,z);}
 const RSKY={g:new THREE.Group()};RSKY.g.visible=false;scene.add(RSKY.g);
 {
   const sun=[-0.86,0.10,-0.5],sl=Math.hypot(...sun).valueOf();sun.forEach((v,i)=>sun[i]=v/sl);RSKY.sun=sun;
@@ -7159,11 +7239,11 @@ const RSKY={g:new THREE.Group()};RSKY.g.visible=false;scene.add(RSKY.g);
   RSKY.sandT=sandT;RSKY.rockT=rockT;
   const mats={sand:rmat(sandT,{}),rock:rmat(rockT),cact:rmat(cactT)};RSKY.mats=mats;
   await tick(0.9960);
-  // the ground, in 4-metre squares, with a hole where the cave comes up
-  const st=4,nrm=(x,z)=>{const e=0.6,a=gy(x+e,z)-gy(x-e,z),b=gy(x,z+e)-gy(x,z-e),l=Math.hypot(a,2*e,b);return [-a/l,2*e/l,-b/l];},pt=(x,z)=>[x,gy(x,z),z];
+  // the ground, in 2-metre squares, with a hole where the cave comes up
+  const st=2,nrm=(x,z)=>{const e=0.6,a=gy(x+e,z)-gy(x-e,z),b=gy(x,z+e)-gy(x,z-e),l=Math.hypot(a,2*e,b);return [-a/l,2*e/l,-b/l];},pt=(x,z)=>[x,gy(x,z),z];
   RSKY.hole=[36,68,-76,-32];const inHole=(x,z)=>x>=36&&x<68&&z>=-76&&z<-32;
   for(let x=-172;x<172;x+=st)for(let z=-236;z<72;z+=st){if(inHole(x,z))continue;const c=(X,Z)=>{const s=0.9+0.16*rnoise(X*0.05,0,Z*0.05);return [s,s*(0.98+0.05*rnoise(X*0.02,5,Z*0.02)),s];},A=[x,z+st],Bq=[x+st,z+st],D=[x+st,z],E=[x,z];
-    for(const t of [[A,Bq,D],[A,D,E]])B.tri('sand',t.map(q=>pt(...q)),t.map(q=>nrm(...q)),t.map(q=>[q[0]/6,q[1]/6]),c(x+2,z+2));}
+    for(const t of [[A,Bq,D],[A,D,E]])B.tri('sand',t.map(q=>pt(...q)),t.map(q=>nrm(...q)),t.map(q=>[q[0]/6,q[1]/6]),c(x+1,z+1));}
   await tick(0.9961);
   // ---- rocks: worn sandstone, layered, like the ones a long way off in the photo ----
   const lump=(cx,cz,rx,ry,rz,seed,seg=22,solid=true)=>{const g=new THREE.SphereGeometry(1,seg,Math.round(seg*0.6)),P=g.attributes.position,U=g.attributes.uv,v=new THREE.Vector3();
@@ -7211,8 +7291,8 @@ const RSKY={g:new THREE.Group()};RSKY.g.visible=false;scene.add(RSKY.g);
 }
 await tick(0.9964);
 // ---- the caves: rock carved out by a formula, then given a skin ----
-const CF={x0:-38,y0:-32,z0:-196,nx:122,ny:50,nz:170,s:null,CFl:null,TF:null};
-const cavPil=[[0,-141,1.6],[29,-131,2.1],[49,-151,1.8],[21,-161,1.9],[53,-128,1.4],[3,-165,1.4],[38,-175,1.3],[61,-145,1.2]],LAMPS_C=[],caveLight=(x,y,z,nx,ny,nz)=>{let r=0.012,g=0.011,b=0.016;for(const l of LAMPS_C){const dx=l[0]-x,dy=l[1]-y,dz=l[2]-z,d2=dx*dx+dy*dy+dz*dz;if(d2>420)continue;const d=Math.sqrt(d2)||1,k=l[3]*(0.25+0.75*Math.max(0,(dx*nx+dy*ny+dz*nz)/d))/(1+d2*0.11)*(1-d2/420);r+=k*l[4];g+=k*l[5];b+=k*l[6];}return [r,g,b,0,0];};
+const CF={x0:-38,y0:-32,z0:-231,nx:145,ny:50,nz:205,s:null,CFl:null,TF:null};
+const cavPil=[[0,-145,1.6],[29,-133,2.1],[49,-151,1.8],[21,-161,1.9],[53,-128,1.4],[3,-167,1.4],[38,-175,1.3],[61,-145,1.2],[72,-160,2.2],[80,-140,1.5],[-9,-178,1.5],[12,-188,2.1],[16,-191,1.6],[30,-197,1.6],[52,-190,2.4],[56,-194,1.8],[70,-182,1.7],[88,-172,1.6],[40,-213,1.7],[60,-210,1.4],[20,-211,1.3],[82,-198,1.4],[45,-164,1.2],[90,-153,1.2]],LAMPS_C=[],caveLight=(x,y,z,nx,ny,nz)=>{let r=0.012,g=0.011,b=0.016;if(!CF.LG){CF.LG=new Map();for(const l of LAMPS_C){const i=Math.floor(l[0]/21),k=Math.floor(l[2]/21);for(let a=-1;a<2;a++)for(let b=-1;b<2;b++){const q=(i+a)*1000+k+b;if(!CF.LG.has(q))CF.LG.set(q,[]);CF.LG.get(q).push(l);}}}for(const l of CF.LG.get(Math.floor(x/21)*1000+Math.floor(z/21))||[]){const dx=l[0]-x,dy=l[1]-y,dz=l[2]-z,d2=dx*dx+dy*dy+dz*dz;if(d2>420)continue;const d=Math.sqrt(d2)||1,k=l[3]*(0.25+0.75*Math.max(0,(dx*nx+dy*ny+dz*nz)/d))/(1+d2*0.11)*(1-d2/420);r+=k*l[4];g+=k*l[5];b+=k*l[6];}return [r,g,b,0,0];};
 {
   const onPath=(path,x,z)=>{let bd=1e9,by=0,bt=0;for(let i=0;i+1<path.length;i++){const a=path[i],b=path[i+1],dx=b[0]-a[0],dz=b[2]-a[2],t=rcl(((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz),0,1),d=Math.hypot(x-a[0]-dx*t,z-a[2]-dz*t);if(d<bd){bd=d;by=a[1]+(b[1]-a[1])*t;bt=i+t;}}return [bd,by,bt];};
   const tube=(d,y,fy,r,wall)=>{const up=Math.max(0,y-fy-wall);return Math.max(Math.hypot(d,up*1.05)-r,fy-y);};
@@ -7237,7 +7317,7 @@ const cavPil=[[0,-141,1.6],[29,-131,2.1],[49,-151,1.8],[21,-161,1.9],[53,-128,1.
 function caveAt(x,y,z){ // how much air there is round a point: below 0 is inside rock
   const a=x-XF-CF.x0,b=y-CF.y0,c=z-CF.z0;if(a<0||b<0||c<0||a>=CF.nx-1||b>=CF.ny-1||c>=CF.nz-1)return 9;const i=Math.floor(a),j=Math.floor(b),k=Math.floor(c),u=a-i,v=b-j,w=c-k,s=CF.s,id=CF.id,m=(p,q,t)=>p+(q-p)*t;
   return m(m(m(s[id(i,j,k)],s[id(i+1,j,k)],u),m(s[id(i,j+1,k)],s[id(i+1,j+1,k)],u),v),m(m(s[id(i,j,k+1)],s[id(i+1,j,k+1)],u),m(s[id(i,j+1,k+1)],s[id(i+1,j+1,k+1)],u),v),w);}
-const CN=25,CC=3,CX0=-112.5,CZ0=-162.5,cOpen=new Uint8Array(CN*CN),cAt=(i,k)=>i>=0&&k>=0&&i<CN&&k<CN&&cOpen[k*CN+i]>0,cI=x=>Math.floor((x-XF-CX0)/CC),cK=z=>Math.floor((z-CZ0)/CC),cX=i=>XF+CX0+(i+0.5)*CC,cZ=k=>CZ0+(k+0.5)*CC;
+const CN=41,CC=125/41,KE=21,CX0=-162.5,CZ0=-125-(KE+0.5)*CC,cOpen=new Uint8Array(CN*CN),cAt=(i,k)=>i>=0&&k>=0&&i<CN&&k<CN&&cOpen[k*CN+i]>0,cI=x=>Math.floor((x-XF-CX0)/CC),cK=z=>Math.floor((z-CZ0)/CC),cX=i=>XF+CX0+(i+0.5)*CC,cZ=k=>CZ0+(k+0.5)*CC;
 const inHoleF=(x,z)=>x>35&&x<69&&z>-77&&z<-31;
 function roamFloor(x,z,y){
   const u=x-XF;if(z>=71.7)return 0;
@@ -7256,9 +7336,9 @@ function roamFloor(x,z,y){
   // ---- crystals and lanterns first, because they light the rock ----
   const hue=[[0.62,0.22,1],[0.25,0.55,1],[1,0.25,0.85],[0.2,0.95,0.9]],CR=[],LN=[];
   const fl=(x,z)=>roamFloor(XF+x,z,-20),offPath=(x,z)=>{let b=99;for(const P of [TPATH,[...LPATH,[14,-24,-118]].sort((a,c)=>a[0]-c[0])])for(let i=0;i+1<P.length;i++){const a=P[i],c=P[i+1],dx=c[0]-a[0],dz=c[2]-a[2],t=rcl(((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz),0,1);b=Math.min(b,Math.hypot(x-a[0]-dx*t,z-a[2]-dz*t));}return b;};
-  for(let i=0;i<1400&&CR.length<56;i++){const a=rr()*6.283,q=0.55+rr()*0.42,x=CAV[0]+Math.sin(a)*q*CAV[2],z=CAV[1]+Math.cos(a)*q*CAV[3],y=fl(x,z);if(caveAt(XF+x,y+0.8,z)<0.3||CR.some(c=>Math.hypot(c[0]-x,c[2]-z)<5.5)||offPath(x,z)<3.4)continue;CR.push([x,y,z,hue[Math.floor(rr()*4)],0.7+rr()*1.1]);}
+  for(let i=0;i<3600&&CR.length<96;i++){const a=rr()*6.283,q=0.3+rr()*0.67,x=CAV[0]+Math.sin(a)*q*CAV[2],z=CAV[1]+Math.cos(a)*q*CAV[3],y=fl(x,z);if(caveAt(XF+x,y+0.8,z)<0.3||CR.some(c=>Math.hypot(c[0]-x,c[2]-z)<5.5)||offPath(x,z)<3.4)continue;CR.push([x,y,z,hue[Math.floor(rr()*4)],0.7+rr()*1.1]);}
   for(const [t,e] of [[2.6,1],[3.7,-1],[4.6,1],[5.4,-1]]){const i=Math.floor(t),a=TPATH[i],b=TPATH[i+1],u=t-i,dx=b[0]-a[0],dz=b[2]-a[2],l=Math.hypot(dx,dz),x=a[0]+dx*u-dz/l*e*2.1,z=a[2]+dz*u+dx/l*e*2.1;CR.push([x,a[1]+(b[1]-a[1])*u,z,hue[(i*3)%4],0.5]);}
-  for(const [x,z] of [[21,-119],[4,-128],[-10,-121],[-10,-131],[13,-137],[37,-121],[22,-149],[-4,-152],[38,-136],[52,-138],[60,-156],[45,-164],[30,-168],[12,-172],[56,-122],[34,-152],[2,-140],[24,-181]])LN.push([x,fl(x,z),z]);for(const t of [1.75,3.2,4.2,5.1]){const i=Math.floor(t),a=TPATH[i],b=TPATH[i+1],u=t-i,dx=b[0]-a[0],dz=b[2]-a[2],l=Math.hypot(dx,dz),e=i%2?1:-1;LN.push([a[0]+dx*u-dz/l*e*1.9,a[1]+(b[1]-a[1])*u,a[2]+dz*u+dx/l*e*1.9]);}for(const [x,z] of [[62.6,-41],[50.2,-39.5]])LN.push([x,gy(x,z)-0.05,z]);
+  for(const [x,z] of [[21,-120],[2,-137],[33,-124]])LN.push([x,fl(x,z),z]);for(let i=0;i<4000&&LN.length<33;i++){const a=rr()*6.283,q=Math.sqrt(rr())*0.88,x=CAV[0]+Math.sin(a)*q*CAV[2],z=CAV[1]+Math.cos(a)*q*CAV[3],y=fl(x,z);if(caveAt(XF+x,y+1.7,z)<0.9||offPath(x,z)<1.6||LN.some(l=>Math.hypot(l[0]-x,l[2]-z)<14.5)||CR.some(c=>Math.hypot(c[0]-x,c[2]-z)<2.5))continue;LN.push([x,y,z]);}for(const t of [1.75,3.2,4.2,5.1]){const i=Math.floor(t),a=TPATH[i],b=TPATH[i+1],u=t-i,dx=b[0]-a[0],dz=b[2]-a[2],l=Math.hypot(dx,dz),e=i%2?1:-1;LN.push([a[0]+dx*u-dz/l*e*1.9,a[1]+(b[1]-a[1])*u,a[2]+dz*u+dx/l*e*1.9]);}for(const [x,z] of [[62.6,-41],[50.2,-39.5]])LN.push([x,gy(x,z)-0.05,z]);
   for(const c of CR)LAMPS_C.push([c[0],c[1]+0.9*c[4],c[2],0.75*c[4],...c[3]]);for(const l of LN)LAMPS_C.push([l[0],l[1]+1.75,l[2],0.8,1,0.62,0.32]);CF.CR=CR;
   const sun=RSKY.sun,dl=(p,n)=>{const l=caveLight(p[0],p[1],p[2],...n),open=rsm(-9,0.5,p[1]);if(open>0){const sh=caveAt(XF+p[0],p[1]+4,p[2])<0?0.25:1,k=Math.max(0,n[0]*sun[0]+n[1]*(sun[1]+0.12)+n[2]*sun[2])*(sh<1?0.15:1),u=(0.5+0.5*n[1])*sh;l[0]+=open*(0.10*sh+0.13*u+0.62*k);l[1]+=open*(0.07*sh+0.10*u+0.31*k);l[2]+=open*(0.085*sh+0.11*u+0.13*k);}return l;};
   const B=RBuild(caveLight,26);
@@ -7288,7 +7368,7 @@ function roamFloor(x,z,y){
     B.geo('metal',rCYL,M(0,Y-0.02,0,0,0,0,0.1,0.07,0.1),iron);B.geo('metal',rCYL,M(0,Y+0.05,0,0,0,0,0.065,0.06,0.065),iron);B.geo('metal',rCONE,M(0,Y+0.4,0,0,0,0,0.1,0.1,0.1),iron);B.geo('metal',rCYL,M(0,Y+0.34,0,0,0,0,0.105,0.02,0.105),iron);for(let k=0;k<4;k++){const b=k*1.571;B.geo('metal',rCYL6,M(Math.sin(b)*0.09,Y+0.2,Math.cos(b)*0.09,0,0,0,0.007,0.3,0.007),iron);}
     B.geo('glow',rCYL,M(0,Y+0.2,0,0,0,0,0.066,0.24,0.066),[1,0.66,0.26],{lit:[1.5,1.5,1.5]});B.geo('glow',rCONE,M(0,Y+0.19,0,0,0,0,0.075,0.2,0.075),[1,0.86,0.5],{lit:[1.4,1.4,1.4]});}
   // stone icicles
-  for(let i=0;i<560;i++){const a=rr()*6.283,q=Math.sqrt(rr())*0.88,x=CAV[0]+Math.sin(a)*q*CAV[2],z=CAV[1]+Math.cos(a)*q*CAV[3],f=fl(x,z);let y=f+1;while(y<-6&&caveAt(XF+x,y,z)>0)y+=0.4;if(y-f<5)continue;const h=0.7+rr()*rr()*4,w=0.12+h*0.09;B.geo('cave',new THREE.ConeGeometry(1,1,6),rM(x,y+0.35-h/2,z,Math.PI,rr()*6,0,w,h,w),[0.9,0.85,0.8]);if(rr()<0.3&&q>0.45&&offPath(x,z)>2.6&&LN.every(l=>Math.hypot(l[0]-x,l[2]-z)>1.6)){const k=h*0.5;B.geo('cave',new THREE.ConeGeometry(1,1,6),rM(x,f+k/2-0.1,z,0,rr()*6,0,w*1.5,k,w*1.5),[0.9,0.85,0.8],{solid:true});}}
+  for(let i=0;i<950;i++){const a=rr()*6.283,q=Math.sqrt(rr())*0.88,x=CAV[0]+Math.sin(a)*q*CAV[2],z=CAV[1]+Math.cos(a)*q*CAV[3],f=fl(x,z);let y=f+1;while(y<-6&&caveAt(XF+x,y,z)>0)y+=0.4;if(y-f<5)continue;const h=0.7+rr()*rr()*4,w=0.12+h*0.09;B.geo('cave',new THREE.ConeGeometry(1,1,6),rM(x,y+0.35-h/2,z,Math.PI,rr()*6,0,w,h,w),[0.9,0.85,0.8]);if(rr()<0.3&&q>0.45&&offPath(x,z)>2.6&&LN.every(l=>Math.hypot(l[0]-x,l[2]-z)>1.6)){const k=h*0.5;B.geo('cave',new THREE.ConeGeometry(1,1,6),rM(x,f+k/2-0.1,z,0,rr()*6,0,w*1.5,k,w*1.5),[0.9,0.85,0.8],{solid:true});}}
   B.done(RZ.cave,mats);
   // soft light round each crystal and flame
   const P=[],C=[];for(const c of CR){P.push(c[0],c[1]+0.8*c[4],c[2]);C.push(...c[3].map(v=>v*0.5));}for(const l of LN){P.push(l[0],l[1]+1.84,l[2]);C.push(0.75,0.4,0.14);}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
@@ -7298,11 +7378,13 @@ await tick(0.9969);
 // ---- the catacombs: a maze of narrow vaulted passages with burial shelves cut in the walls ----
 const cataChunks=[];
 {
-  const set=(i,k,v=1)=>{if(i>0&&k>0&&i<CN-1&&k<CN-1)cOpen[k*CN+i]=Math.max(cOpen[k*CN+i],v);},seen=new Set(),st=[[11,6]],key=(a,b)=>a+','+b;seen.add(key(11,6));set(23,13); // nodes are the odd squares
-  while(st.length){const [a,b]=st[st.length-1],o=[[1,0],[-1,0],[0,1],[0,-1]].filter(([x,y])=>a+x>=0&&b+y>=0&&a+x<12&&b+y<12&&!seen.has(key(a+x,b+y)));if(!o.length){st.pop();continue;}const [x,y]=o[Math.floor(rr()*o.length)];seen.add(key(a+x,b+y));set(a*2+1+x,b*2+1+y);set((a+x)*2+1,(b+y)*2+1);st.push([a+x,b+y]);}
-  for(let c=0;c<26;c++){const a=Math.floor(rr()*11),b=Math.floor(rr()*12);if(rr()<0.5)set(a*2+2,b*2+1);else set(b*2+1,a*2+2);} // loops, so you can get away
-  const rooms=[[5,5],[17,5],[9,13],[17,17],[4,19]];for(const [a,b] of rooms)for(let i=a;i<a+3;i++)for(let k=b;k<b+3;k++)set(i,k,2);
-  cOpen[12*CN+24]=1;cOpen[12*CN+23]=1;
+  const set=(i,k,v=1)=>{if(i>0&&k>0&&i<CN-1&&k<CN-1)cOpen[k*CN+i]=Math.max(cOpen[k*CN+i],v);},seen=new Set(),st=[[19,10]],key=(a,b)=>a+','+b;seen.add(key(19,10));set(39,21); // nodes are the odd squares
+  while(st.length){const [a,b]=st[st.length-1],o=[[1,0],[-1,0],[0,1],[0,-1]].filter(([x,y])=>a+x>=0&&b+y>=0&&a+x<20&&b+y<20&&!seen.has(key(a+x,b+y)));if(!o.length){st.pop();continue;}const [x,y]=o[Math.floor(rr()*o.length)];seen.add(key(a+x,b+y));set(a*2+1+x,b*2+1+y);set((a+x)*2+1,(b+y)*2+1);st.push([a+x,b+y]);}
+  for(let c=0;c<84;c++){const a=Math.floor(rr()*19),b=Math.floor(rr()*20);if(rr()<0.5)set(a*2+2,b*2+1);else set(b*2+1,a*2+2);} // loops, so you can get away
+  const rooms=[[5,5],[17,3],[27,7],[9,13],[21,15],[33,3],[3,25],[13,23],[29,27],[21,33],[7,35],[35,35],[31,17]];for(const [a,b] of rooms)for(let i=a;i<a+3;i++)for(let k=b;k<b+3;k++)set(i,k,2);
+  // the way in: a painted room where you can go left, right or straight on, and long halls leading off it
+  for(let i=37;i<40;i++)for(let k=KE-1;k<KE+2;k++)set(i,k,2);for(let i=25;i<37;i++)set(i,KE);for(let k=9;k<34;k++)set(39,k);for(let i=29;i<39;i++){set(i,9);set(i,33);}for(let k=13;k<30;k++)set(35,k);
+  cOpen[KE*CN+CN-1]=1;
   const plaster=(g,w,h,base,b2)=>{g.fillStyle=base;g.fillRect(0,0,w,h);rblot(g,w,h,70,b2,14,80,0.5);};
   const wallT=rtex(512,512,(g,w,h)=>{plaster(g,w,h,'#9a7a5c',['92,58,38','128,92,64','70,48,34']);rblot(g,w,h,44,['226,216,198','208,196,176'],10,62,0.85);for(let i=0;i<46;i++){g.fillStyle='rgba('+(rr()<0.5?'120,70,44':'232,224,208')+','+(0.25+rr()*0.5)+')';g.beginPath();const x=rr()*w,y=rr()*h,r=3+rr()*20;for(let k=0;k<10;k++){const a=k/10*6.28,q=r*(0.5+rr()*0.8);g.lineTo(x+Math.cos(a)*q,y+Math.sin(a)*q);}g.fill();}for(let i=0;i<20;i++)rcrack(g,rr()*w,rr()*h,12,10,'rgba(40,24,16,.6)',1.4);rgrit(g,w,h,15000,['rgba(255,246,226,.16)','rgba(40,22,14,.22)']);});
   const age=(g,w,h,k=1)=>{rblot(g,w,h,34*k,['96,66,44','60,42,30','150,120,92'],8,60,0.45);for(let i=0;i<30*k;i++){g.fillStyle='rgba(150,122,94,'+(0.4+rr()*0.5)+')';g.beginPath();const x=rr()*w,y=rr()*h,r=2+rr()*15;for(let q=0;q<9;q++){const a=q/9*6.28,e=r*(0.5+rr()*0.8);g.lineTo(x+Math.cos(a)*e,y+Math.sin(a)*e);}g.fill();}for(let i=0;i<9*k;i++)rcrack(g,rr()*w,rr()*h,10,10,'rgba(50,32,22,.6)',1.3);rgrit(g,w,h,7000*k,['rgba(255,246,226,.12)','rgba(40,22,14,.2)']);};
@@ -7336,19 +7418,20 @@ const cataChunks=[];
       for(let i=0;i<o.length;i++){const a=o[i],b=o[(i+1)%o.length],A=[a[0],a[1],0],Bq=[b[0],b[1],0],C=[b[0],b[1],-d],D=[a[0],a[1],-d],nn=[-(b[1]-a[1]),b[0]-a[0],0],l=Math.hypot(...nn);nn[0]/=l;nn[1]/=l;const L=Math.hypot(b[0]-a[0],b[1]-a[1])/3;add('wall',[A,Bq,C],nn,[[0,0],[L,0],[L,d/3]]);add('wall',[A,C,D],nn,[[0,0],[L,d/3],[0,d/3]]);}}
     const g=new THREE.ShapeGeometry(sh),P=g.attributes.position,I=g.index;for(let i=0;i<I.count;i+=3){const ps=[0,1,2].map(e=>[P.getX(I.getX(i+e)),P.getY(I.getX(i+e)),0]);add(key,ps,[0,0,1],ps.map(U));}cache.set(k,T);return T;}
   const kinds=['plain','shelves','shelves','arch','small','round','shelves','plain','arch'];
-  for(let k=0;k<CN;k++){if(k%6===0)await tick(0.9969+k*1e-6);for(let i=0;i<CN;i++){if(!open(i,k))continue;const x0=CX0+i*CC,z0=CZ0+k*CC,room=cOpen[k*CN+i]===2,X=open(i-1,k)||open(i+1,k)||i===24,Z=open(i,k-1)||open(i,k+1),two=[0.9,0.9,0.9];
+  for(let k=0;k<CN;k++){if(k%6===0)await tick(0.9969+k*1e-6);for(let i=0;i<CN;i++){if(!open(i,k))continue;const x0=CX0+i*CC,z0=CZ0+k*CC,room=cOpen[k*CN+i]===2,X=open(i-1,k)||open(i+1,k)||i===CN-1,Z=open(i,k-1)||open(i,k+1),two=[0.9,0.9,0.9];
     B.quad('dirt',[x0,Y0,z0+CC],[CC,0,0],[0,0,-CC],{step:3,uv:(s,t,p)=>[p[0]/4,p[2]/4]});
     // the ceiling: a rounded vault along each passage, crossing where they meet
-    const N=8,hc=(s,t)=>Y0+Math.max(X?arc(t):SP,Z?arc(s):SP),ck=room?'vault':'wall';for(let a=0;a<N;a++)for(let b=0;b<N;b++){const p=(s,t)=>[x0+s*CC,hc(s,t),z0+t*CC],q=[p(a/N,b/N),p((a+1)/N,b/N),p((a+1)/N,(b+1)/N),p(a/N,(b+1)/N)],uv=e=>[e[0]/3+e[1]*0.1,e[2]/3+e[1]*0.1];for(const t of [[q[0],q[1],q[2]],[q[0],q[2],q[3]]]){B.tri(ck,t,[0,-1,0],t.map(uv),two);B.solid([...t[0],...t[1],...t[2]]);}}
-    for(const [dx,dz,ox,oz,ax,az,v] of [[0,-1,0,0,1,0,Z],[0,1,CC,CC,-1,0,Z],[-1,0,0,CC,0,-1,X],[1,0,CC,0,0,1,X]]){if(open(i+dx,k+dz)||(i===24&&dx===1))continue;const T=panelOf(room?(rr()<0.75?'arch':'plain'):kinds[Math.floor(rr()*kinds.length)],v,room),nx=-dx,nz=-dz,w=p=>[x0+ox+ax*p[0]+nx*p[2],Y0+p[1],z0+oz+az*p[0]+nz*p[2]],flat=[[0,0],[CC,0],[CC,v?arc(0.99):SP],[0,v?arc(0.01):SP]];
+    const N=8,hc=(s,t)=>Y0+Math.max(X?arc(t):SP,Z?arc(s):SP),ck=room?'vault':'wall';const NA=Z?N:1,NB=X?N:1;for(let a=0;a<NA;a++)for(let b=0;b<NB;b++){const p=(s,t)=>[x0+s*CC,hc(s,t),z0+t*CC],q=[p(a/NA,b/NB),p((a+1)/NA,b/NB),p((a+1)/NA,(b+1)/NB),p(a/NA,(b+1)/NB)],uv=e=>[e[0]/3+e[1]*0.1,e[2]/3+e[1]*0.1];for(const t of [[q[0],q[1],q[2]],[q[0],q[2],q[3]]]){B.tri(ck,t,[0,-1,0],t.map(uv),two);B.solid([...t[0],...t[1],...t[2]]);}}
+    for(const [dx,dz,ox,oz,ax,az,v] of [[0,-1,0,0,1,0,Z],[0,1,CC,CC,-1,0,Z],[-1,0,0,CC,0,-1,X],[1,0,CC,0,0,1,X]]){if(open(i+dx,k+dz)||(i===CN-1&&dx===1))continue;const T=panelOf(room?(rr()<0.75?'arch':'plain'):kinds[Math.floor(rr()*kinds.length)],v,room),nx=-dx,nz=-dz,w=p=>[x0+ox+ax*p[0]+nx*p[2],Y0+p[1],z0+oz+az*p[0]+nz*p[2]],flat=[[0,0],[CC,0],[CC,v?arc(0.99):SP],[0,v?arc(0.01):SP]];
       for(const [key,ps,nn,us] of T)B.tri(key,ps.map(w),[ax*nn[0]+nx*nn[2],nn[1],az*nn[0]+nz*nn[2]],us,[1,1,1]);const F=[[0,0],[CC,0],[CC,3],[0,3]].map(p=>w([p[0],p[1],0]));B.solid([...F[0],...F[1],...F[2]]);B.solid([...F[0],...F[2],...F[3]]);}
     if(room&&cOpen[k*CN+i+1]===2&&cOpen[(k+1)*CN+i]===2&&cOpen[(k+1)*CN+i+1]===2)B.geo('fres',rCYL,rM(x0+CC,Y0+1.05,z0+CC,0,0,0,0.24,2.12,0.24),[1,0.95,0.9],{solid:true});}}
   // the stone doorway from the caves
-  {const o=[[-3.4,0],[-1.45,0],[-1.45,1.5]];for(let i=0;i<=12;i++){const a=Math.PI-i/12*Math.PI;o.push([Math.cos(a)*1.45,1.5+Math.sin(a)*1.35]);}o.push([1.45,0],[3.4,0],[3.4,5],[-3.4,5]);const g=new THREE.ShapeGeometry(new THREE.Shape(o.map(p=>new THREE.Vector2(...p)))),P=g.attributes.position,I=g.index;for(let i=0;i<I.count;i+=3){const ps=[0,1,2].map(e=>{const q=I.getX(i+e);return [-37.3,Y0+P.getY(q),CZ0+12.5*CC-P.getX(q)];});B.tri('wall',ps,[1,0,0],ps.map(p=>[p[2]/3,p[1]/3]),[1.1,1,0.9],[0.16,0.1,0.06]);}
-    for(let i=0;i<13;i++){const a=i/12*Math.PI;B.geo('wall',rBOX,rM(-37.2,Y0+1.5+Math.sin(a)*1.5,CZ0+12.5*CC+Math.cos(a)*1.6,a,0,0,0.4,0.3,0.42),[0.8,0.72,0.62],{lit:[0.2,0.13,0.08]});}
-    B.quad('wall',[-37.4,Y0+2.05,CZ0+12*CC],[0,0,3],[0,1.4,0],{col:[0.6,0.5,0.4]});}
+  {const o=[[-3.4,0],[-1.45,0],[-1.45,1.5]];for(let i=0;i<=12;i++){const a=Math.PI-i/12*Math.PI;o.push([Math.cos(a)*1.45,1.5+Math.sin(a)*1.35]);}o.push([1.45,0],[3.4,0],[3.4,5],[-3.4,5]);const g=new THREE.ShapeGeometry(new THREE.Shape(o.map(p=>new THREE.Vector2(...p)))),P=g.attributes.position,I=g.index;for(let i=0;i<I.count;i+=3){const ps=[0,1,2].map(e=>{const q=I.getX(i+e);return [-37.3,Y0+P.getY(q),CZ0+(KE+0.5)*CC-P.getX(q)];});B.tri('wall',ps,[1,0,0],ps.map(p=>[p[2]/3,p[1]/3]),[1.1,1,0.9],[0.16,0.1,0.06]);}
+    for(let i=0;i<13;i++){const a=i/12*Math.PI;B.geo('wall',rBOX,rM(-37.2,Y0+1.5+Math.sin(a)*1.5,CZ0+(KE+0.5)*CC+Math.cos(a)*1.6,a,0,0,0.4,0.3,0.42),[0.8,0.72,0.62],{lit:[0.2,0.13,0.08]});}
+    const zc=CZ0+(KE+0.5)*CC,arch_=o.slice(1,-3);for(let i=0;i+1<arch_.length;i++){const a=arch_[i],b=arch_[i+1];B.quad('wall',[-36.6,Y0+a[1],zc-a[0]],[-1.3,0,0],[0,b[1]-a[1],a[0]-b[0]],{lit:[0.13,0.085,0.055]});}
+    B.geo('wall',rBOX,rM(-37.15,Y0-0.13,zc,0,0,0,2.3,0.32,4.4),[0.85,0.76,0.66],{lit:[0.13,0.085,0.055]});}
   for(const m of Object.values(mats))m.side=THREE.DoubleSide;for(const o of B.done(RZ.cata,mats)){o.geometry.computeBoundingSphere();const c=o.geometry.boundingSphere;cataChunks.push({o,x:c.center.x,z:c.center.z});}
-  RO_DOORS.say('CATACOMBS',1.7,0.36,'#1a0f0a','#ff8a4a',-27.5,Y0+2.45,CZ0+12.5*CC,Math.PI/2,RZ.cave);
+  RO_DOORS.say('CATACOMBS',1.7,0.36,'#1a0f0a','#ff8a4a',-27.5,Y0+2.45,CZ0+(KE+0.5)*CC,Math.PI/2,RZ.cave);
 }
 await tick(0.99695);
 // ---- the four monsters of free-roam ----
@@ -7363,7 +7446,7 @@ function RPart(fine){const P=[],C=[],E=[],v=new THREE.Vector3(),S={
   hook(pts,r,c,em=0,seg=6){for(let i=0;i+1<pts.length;i++){const n=pts.length-1;S.limb(pts[i],pts[i+1],r*(1-i/n*0.75),i===n-1?r*0.03:r*(1-(i+1)/n*0.75),c,{seg,rows:2,n:0.06,em});}return S;},
   bone(a,b,r,c){S.limb(a,b,r,r*0.9,c,{seg:6,rows:2,n:0.1});for(const p of [a,b])S.blob(p[0],p[1],p[2],r*1.6,r*1.5,r*1.5,c,{seg:6,rows:4,n:0.25});return S;},
   mesh(parent,x=0,y=0,z=0){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setAttribute('em',new THREE.Float32BufferAttribute(E,1));g.computeVertexNormals();if(fine===2){const A=new Map(),N=g.attributes.normal,n=P.length/3,K=i=>Math.round(P[i*3]*3000)+','+Math.round(P[i*3+1]*3000)+','+Math.round(P[i*3+2]*3000);for(let i=0;i<n;i++){const k=K(i),a=A.get(k)||[0,0,0];a[0]+=N.getX(i);a[1]+=N.getY(i);a[2]+=N.getZ(i);A.set(k,a);}for(let i=0;i<n;i++){const a=A.get(K(i)),l=Math.hypot(...a)||1;N.setXYZ(i,a[0]/l,a[1]/l,a[2]/l);}}const o=new THREE.Mesh(g,rMonM);o.position.set(x,y,z);o.frustumCulled=false;parent.add(o);return o;}};return S;}
-const RM_=['lab','desert','cave','cata'].map((z,i)=>({z,i,g:new THREE.Group(),pos:new THREE.Vector3(),yaw:0,chase:false,prey:'',lost:0,surf:0,sT:2,leave:0,goal:null,nav:null,flow:null,ft:-1,fw:0,walk:0,net:null,cry:0,vp:new THREE.Vector3(),vq:new THREE.Quaternion(),speed:[9,10.2,8.6,9][i],stroll:[3.2,2.2,2.4,2.4][i],see:[28,46,44,60][i]}));
+const RM_=['lab','desert','cave','cata'].map((z,i)=>({z,i,g:new THREE.Group(),pos:new THREE.Vector3(),yaw:0,chase:false,prey:'',lost:0,surf:0,sT:2,leave:0,goal:null,nav:null,flow:null,ft:-1,fw:0,walk:0,net:null,cry:0,vp:new THREE.Vector3(),vq:new THREE.Quaternion(),speed:[9,10.2,8.6,9][i],stroll:[3.2,2.2,2.4,2.4][i],see:[28,46,50,60][i]}));
 for(const m of RM_){m.g.visible=false;m.g.userData.soft=true;m.body=new THREE.Group();m.g.add(m.body);scene.add(m.g);}
 { // 1. the lab climber: a long pale face with its mouth hanging open, on four enormous black legs
   const m=RM_[0],k=[0.035,0.035,0.04],b=m.body;b.position.y=1.15;
@@ -7432,17 +7515,18 @@ function rNav(x0,z0,nx,nz,cs,free,pass){const N={x0,z0,nx,nz,cs,free:new Uint8Ar
   N.any=()=>{for(;;){const c=Math.floor(Math.random()*nx*nz);if(N.free[c])return c;}};return N;}
 {
   const door=(ax,az,bx,bz)=>{const r=labRoomAt(ax,az),q=labRoomAt(bx,bz);if(r===q)return true;return LABD.some(d=>d.z>72.5&&(d.ax==='x'?Math.abs(ax-bx)<0.1&&(az-d.z)*(bz-d.z)<0&&Math.abs(ax-d.x)<d.w-0.3:Math.abs(az-bz)<0.1&&(ax-d.x)*(bx-d.x)<0&&Math.abs(az-d.z)<d.w-0.3));};
-  RM_[0].nav=rNav(-51,72,102,98,1,(x,z)=>{const r=labRoomAt(x,z);if(!r)return false;return !labBlock.some(b=>x>b[0]&&x<b[1]&&z>b[2]&&z<b[3]);},door);
+  RM_[0].nav=rNav(-50,72,100,125,1,(x,z)=>{const r=labRoomAt(x,z);if(!r)return false;return !labBlock.some(b=>x>b[0]&&x<b[1]&&z>b[2]&&z<b[3]);},door);
   RM_[1].nav=rNav(-122,-196,61,64,4,(x,z)=>Math.hypot(x-MOUTH[0],z-MOUTH[1])>19&&z<52);
   RM_[2].nav=rNav(CF.x0,CF.z0,CF.nx-1,CF.nz-1,1,(x,z)=>{const f=CF.CFl[Math.floor(z-CF.z0)*CF.nx+Math.floor(x-CF.x0)];if(isNaN(f)||x<-29||f>-9)return false;for(const [a,b] of [[0,0],[0.7,0],[-0.7,0],[0,0.7],[0,-0.7]])if(caveAt(XF+x+a,f+1.7,z+b)<0.35)return false;return true;});
-  RM_[3].nav=rNav(CX0,CZ0,CN,CN,CC,(x,z,i,k)=>cAt(i,k)&&(i<22||Math.abs(k-12)>1));
+  RM_[3].nav=rNav(CX0,CZ0,CN,CN,CC,(x,z,i,k)=>cAt(i,k)&&(i<37||Math.abs(k-KE)>1));
   for(const m of RM_)m.flow=new Int16Array(m.nav.nx*m.nav.nz);
+  {const N=RM_[2].nav,f=N.flow(N.cell(XF+14,-122),RM_[2].flow);for(let i=0;i<f.length;i++)if(f[i]<0)N.free[i]=0;f.fill(-1);} // no wandering off to a pocket it can't get into
 }
 const RO={was:false,zone:'',kill:-1,killer:0,hold:new THREE.Vector3(),grace:6,send:0,empty:99,known:new Set(),immune:new Map(),keep:null,snd:null,sndZ:'',in:false};
 const rzone=(x,y,z)=>z>=71.7?'lab':y<-7?(x-XF<-37.5?'cata':'cave'):'desert';
-const RSP={lab:[0,0,166.5,0],desert:[0,0,62,0],cave:[52.5,-8.6,-64,0],cata:[-36,-24,-125,Math.PI/2]};
+const RSP={lab:[0,0,193.5,0],desert:[0,0,62,0],cave:[52.5,-8.6,-64,0],cata:[-36,-24,-125,Math.PI/2]};
 function roamSpawn(z){const s=RSP[z];spawnAt({at:[XF+s[0],roamFloor(XF+s[0],s[2],s[1]+0.3),s[2]],face:s[3]});}
-function rmReset(m){const P={lab:[-9,89],desert:[-70,-150],cave:[34,-160],cata:[CX0+4.5,CZ0+4.5]}[m.z];m.pos.set(XF+P[0],0,P[1]);m.chase=false;m.prey='';m.goal=null;m.surf=0;m.leave=0;}
+function rmReset(m){const P={lab:[-9,89],desert:[-70,-150],cave:[62,-201],cata:[CX0+4.5,CZ0+4.5]}[m.z];m.pos.set(XF+P[0],0,P[1]);m.chase=false;m.prey='';m.goal=null;m.surf=0;m.leave=0;}
 RM_.forEach(rmReset);
 const rmFloor=m=>m.z==='lab'?0:m.z==='desert'?gy(m.pos.x-XF,m.pos.z):m.z==='cata'?CAVEY:roamFloor(m.pos.x,m.pos.z,-12);
 function rmMove(m,tx,tz,sp,dt){ // one step along the shortest way there
@@ -7458,7 +7542,7 @@ function rmMove(m,tx,tz,sp,dt){ // one step along the shortest way there
 }
 function rmThink(m,all,dt){ // the host's game decides, everyone sees the same
   const far=q=>Math.hypot(q.x-m.pos.x,q.z-m.pos.z);m.leave=Math.max(0,m.leave-dt);if(eating(m.pos)||(m.got&&m.got[1]>netClock))return;
-  const cand=m.leave>0?[]:all.filter(q=>q.zone===m.z&&!q.safe&&!(m.i===3&&cI(q.x)>=22&&Math.abs(cK(q.z)-12)<=1)&&!(m.i===1&&Math.hypot(q.x-XF-MOUTH[0],q.z-MOUTH[1])<17)); /* just inside the catacombs, and by the cave, they leave you be */ let prey=cand.find(q=>q.id===m.prey);
+  const cand=m.leave>0?[]:all.filter(q=>q.zone===m.z&&!q.safe&&!(m.i===3&&cI(q.x)>=37&&Math.abs(cK(q.z)-KE)<=1)&&!(m.i===1&&Math.hypot(q.x-XF-MOUTH[0],q.z-MOUTH[1])<17)); /* just inside the catacombs, and by the cave, they leave you be */ let prey=cand.find(q=>q.id===m.prey);
   const sees=q=>{const d=far(q);if(d>m.see)return false;if(m.z==='desert'||m.z==='cata')return true;return d<9||m.nav.clear(m.pos.x,m.pos.z,q.x,q.z);};
   if(prey){if(sees(prey))m.lost=0;else m.lost+=dt;if(m.lost>7||far(prey)>m.see*1.7)prey=null;}
   if(!prey){prey=cand.filter(sees).sort((a,b)=>far(a)-far(b))[0];if(prey)m.lost=0;}
@@ -7502,7 +7586,7 @@ const labRects=[...LABR.map(r=>[XF+r.x0+0.4,XF+r.x1-0.4,r.z0+0.4,r.z1-0.4]),...L
 const roamRects=[...ARCHES[4].hold,...labRects,[XF-126,XF+126,-203,71.3]];
 function roamHold(x,y,z){ // where your body may be
   if(y>-7&&!(inHoleF(x-XF,z))){const q=holdIn(roamRects,x,z);return q.d>0?[q.x,q.z]:null;}
-  if(x-XF<-37.5){const i=cI(x),k=cK(z);if(!cAt(i,k))return [NaN,0];const m=0.36,X0=XF+CX0+i*CC,Z0=CZ0+k*CC;let a=x,b=z;if(!cAt(i-1,k))a=Math.max(a,X0+m);if(!cAt(i+1,k)&&i!==24)a=Math.min(a,X0+CC-m);if(!cAt(i,k-1))b=Math.max(b,Z0+m);if(!cAt(i,k+1))b=Math.min(b,Z0+CC-m);
+  if(x-XF<-37.5){const i=cI(x),k=cK(z);if(!cAt(i,k))return [NaN,0];const m=0.36,X0=XF+CX0+i*CC,Z0=CZ0+k*CC;let a=x,b=z;if(!cAt(i-1,k))a=Math.max(a,X0+m);if(!cAt(i+1,k)&&i!==CN-1)a=Math.min(a,X0+CC-m);if(!cAt(i,k-1))b=Math.max(b,Z0+m);if(!cAt(i,k+1))b=Math.min(b,Z0+CC-m);
     for(const e of [0,1])for(const f of [0,1])if(!cAt(i+(e?1:-1),k+(f?1:-1))){const cx=X0+e*CC,cz=Z0+f*CC,d=Math.hypot(a-cx,b-cz);if(d<m&&d>0.001){a=cx+(a-cx)/d*m;b=cz+(b-cz)/d*m;}}return a!==x||b!==z?[a,b]:null;}
   let a=x,b=z,h=y+0.88;for(let i=0;i<5;i++){const v=caveAt(a,h,b);if(v>0.34)break;const e=0.35,gx=caveAt(a+e,h,b)-caveAt(a-e,h,b),gz=caveAt(a,h,b+e)-caveAt(a,h,b-e),l=Math.hypot(gx,gz);if(l<0.02)break;const s=Math.min(0.3,0.38-v);a+=gx/l*s;b+=gz/l*s;}
   return a!==x||b!==z?[a,b]:null;
@@ -7554,9 +7638,9 @@ function roamTick(dt,time){
   if(!RO.was){RO.was=true;RO.keep=[hemi.color.getHex(),hemi.groundColor.getHex(),moon.intensity,hemi.intensity];RO.grace=6;for(const m of RM_)rmPlace(m,0,true);}
   if(zone!==RO.zone){RO.zone=zone;rSound(zone);if(RO.grace<3)RO.grace=3;}
   if(!RO.sndZ)rSound(zone);
-  if(!MODS.clip&&z>168&&wayTick(holdIn(roamRects,x,z),x,z)){roamLeave();lobbyTick();return;} // back along the corridor to the spawn room
+  if(!MODS.clip&&z>195&&wayTick(holdIn(roamRects,x,z),x,z)){roamLeave();lobbyTick();return;} // back along the corridor to the spawn room
   // ---- hold you in ----
-  if(MODS.clip){p.x=rcl(p.x,XF-126,XF+126);}else{
+  if(MODS.clip){p.x=rcl(p.x,XF-165,XF+126);}else{
     let h=roamHold(x,p.y,z);if(h&&isNaN(h[0])){h=roamHold(drawn.x+o.x,p.y,drawn.z+o.z);if(h&&isNaN(h[0])){roamSpawn('cata');return;}h=h||[drawn.x+o.x,drawn.z+o.z];vel.x=vel.z=0;}if(h){p.x=h[0]-o.x;p.z=h[1]-o.z;x=h[0];z=h[1];}
     let top=99;if(zone==='lab'){const r=labRoomAt(x-XF,z);top=(r?r.h:3)-0.95;}else if(zone==='cata')top=CAVEY+1.75;else if((zone==='cave'||inHoleF(x-XF,z))&&p.y<-1){let n=0;while(n++<8&&caveAt(x,p.y+1,z)<0.25&&p.y>roamFloor(x,z,p.y)+0.02){p.y-=0.12;vel.y=Math.min(0,vel.y);}}
     if(p.y>top){p.y=top;vel.y=Math.min(0,vel.y);}}
@@ -7568,7 +7652,7 @@ function roamTick(dt,time){
   // ---- light and what is drawn ----
   const exit=D[D.length-1].open>0.02,u=x-XF,deep=rsm(-3,-12,p.y),lab=z>71||(z>38&&exit),des=zone==='desert'||(zone==='lab'&&z<84&&exit)||(zone==='cave'&&p.y>-9);
   RZ.lab.visible=lab;RZ.desert.visible=des;RSKY.g.visible=des;RSKY.near.visible=des||(zone==='cave'&&p.y>-19);RZ.cave.visible=(zone==='cave'&&u>-37.4)||(zone==='cata'&&u>-56)||(zone==='desert'&&Math.hypot(u-MOUTH[0],z-MOUTH[1])<48);RZ.cata.visible=(zone==='cata')||(zone==='cave'&&u<-12);
-  if(RZ.cata.visible)for(const c of cataChunks)c.o.visible=Math.abs(c.x-u)<34&&Math.abs(c.z-z)<34;
+  if(RZ.cata.visible)for(const c of cataChunks)c.o.visible=(Math.abs(c.x-u)<34&&Math.abs(c.z-z)<34)||(Math.abs(z+125)<5&&Math.abs(c.z+125)<9&&Math.abs(c.x-u)<62);
   RSKY.g.position.set(x,Math.max(-6,Math.min(0,p.y)),z);RSKY.py.position.set(-0.18*u,0,-0.18*(z+70));
   if(zone==='lab')rEnv(z<84&&exit?0x160d0a:0x060908,0.017,0xa8c8b8,0.42,0x26302a);else if(zone==='cata')rEnv(0x000000,0.06,0x20140e,0.05,0x000000);else if(zone==='cave')rEnv(0x05030a,0.012+0.004*deep,0x8a70c0,0.24,0x20140c);else rEnv(0x4a2a1f,0.0055,0xd09a80,0.62,0x5a3424);
   // two kinds of failing tube: long dim spells with short slow surges, never a strobe
@@ -7713,7 +7797,7 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
     camera.getWorldDirection(dir);dir.y=0;dir.normalize();
     const ahead=(walking?1:0)-move.b,strafe=move.r-move.l,step=(rig.position.x<-300&&rig.position.x>-700?7.2:6.5)*dt/(Math.hypot(ahead,strafe)||1);
     rig.position.x+=(dir.x*ahead-dir.z*strafe)*step;
-    rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?190:150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
+    rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?215:150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
     if(rig.position.x<150&&rig.position.x>-300&&rig.position.y>-10)rig.position.x=Math.max(-76,Math.min(76,rig.position.x));
     if(inside(rig.position))rig.position.x=Math.max(-5.2,Math.min(4.7,rig.position.x));
     else if(rig.position.y>-10)for(const [x,z,,s] of spots){
@@ -7760,11 +7844,11 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
 });
 // voice needs a yes before you go in, because the box can't be answered inside VR
 const micBtn=document.getElementById('mic');
-micBtn.onclick=async()=>{me.mic=true;saveMe();await voiceStart();if(voice){micOK=true;micBtn.hidden=true;tell('Voice chat is on.');}else tell('Voice chat is blocked here. You can still play.');};
+micBtn.onclick=async()=>{me.mic=true;me.mv=1;saveMe();await voiceStart();if(voice){const t=micTrack();if(t)t.enabled=true;voiceState='ON';show();micOK=true;micBtn.hidden=true;tell('Voice chat is on.');}else tell('Voice chat is blocked here. You can still play.');};
 await tick(0.998);
 { // ask on this page, before VR opens: the app goes straight in, so this is the only moment the question can be answered
   if(!document.getElementById('ask').hidden)await Promise.race([MICQ.done,new Promise(r=>setTimeout(r,45000))]); // still waiting for an answer
-  document.getElementById('ask').hidden=true;if(MICQ.answer===false){me.mic=false;voiceState='OFF';saveMe();show();}
+  document.getElementById('ask').hidden=true;if(MICQ.answer!==null){me.mic=MICQ.answer;me.mv=1;if(!me.mic)voiceState='OFF';saveMe();show();}
   let state='prompt';try{state=(await navigator.permissions.query({name:'microphone'})).state;}catch(e){}
   micOK=state==='granted';
   if(state!=='granted'&&me.mic!==false&&/Quest|Oculus/i.test(navigator.userAgent)&&navigator.mediaDevices){
