@@ -49,19 +49,23 @@ if(!/OculusBrowser|Quest/i.test(navigator.userAgent)){
   return;
 }
 // ---- the very first time: would you like to access your microphone? It is asked while the game loads, before VR ----
-const MICQ={answer:null,done:Promise.resolve()};
+const MICQ={answer:null,done:Promise.resolve(),stream:null,waiting:false,app:/[?&]app=1/.test(location.search)||!!window.getDigitalGoodsService};
+const MICWANT={echoCancellation:true,noiseSuppression:true,autoGainControl:true};
 {
-  let asked=false,off=false,again=false,state='prompt';try{const m=JSON.parse(localStorage.getItem('forest-me'))||{};asked=!!localStorage.getItem('forest-mic-asked');off=m.mic===false;again=off&&!m.mv;}catch(e){}
+  // everyone is asked once more in this version, and then on every start until the headset says yes (or you choose NO)
+  let off=false,ver=0,state='prompt';try{const m=JSON.parse(localStorage.getItem('forest-me'))||{};off=m.mic===false;ver=+m.mv||0;}catch(e){}
   try{state=(await navigator.permissions.query({name:'microphone'})).state;}catch(e){}
-  if((again||(!asked&&!off&&state==='prompt'))&&navigator.mediaDevices){
-    const box=document.getElementById('ask');box.hidden=false;
+  if(navigator.mediaDevices&&(ver<2||(!off&&state!=='granted'))){
+    const box=document.getElementById('ask'),head=box.querySelector('h2'),text=box.querySelector('p'),yes=document.getElementById('askyes'),no=document.getElementById('askno');box.hidden=false;
     MICQ.done=new Promise(ok=>{
-      const say=async yes=>{
-        if(MICQ.answer!==null)return;MICQ.answer=yes;try{localStorage.setItem('forest-mic-asked','1');}catch(e){}
-        if(yes)try{for(const t of (await navigator.mediaDevices.getUserMedia({audio:true})).getTracks())t.stop();}catch(e){} // the headset's own Allow box
-        box.hidden=true;ok();
+      const end=a=>{if(MICQ.answer!==null)return;MICQ.answer=a;box.hidden=true;ok();};
+      const get=()=>{ // the headset's own Allow box. The mic that comes back is kept, so it never has to be asked for again inside VR
+        if(MICQ.waiting)return;MICQ.waiting=true;head.textContent='Press ALLOW so your friends can hear you';yes.textContent='ASK AGAIN';
+        navigator.mediaDevices.getUserMedia({audio:MICWANT}).then(v=>{if(MICQ.stream||MICQ.answer===false){for(const t of v.getTracks())t.stop();}else MICQ.stream=v;end(true);},()=>{
+          MICQ.waiting=false;if(MICQ.answer!==null)return;head.textContent='Your headset is blocking the microphone';text.textContent='In your Quest go to Settings, then Privacy and Safety, then App Permissions, then Microphone. Turn on Monkster and Browser. Then press TRY AGAIN.';yes.textContent='TRY AGAIN';no.textContent='PLAY WITHOUT IT';});
       };
-      document.getElementById('askyes').onclick=()=>say(true);document.getElementById('askno').onclick=()=>say(false);
+      yes.onclick=()=>{MICQ.waiting=false;get();};no.onclick=()=>end(false);
+      if(!off)get();
     });
   }
 }
@@ -1281,7 +1285,7 @@ function swing(dt){
   }
   const floor=floorAt(rig.position.x,rig.position.z,rig.position.y);
   if(rig.position.y<=floor){rig.position.y=floor;vel.y=Math.max(0,vel.y);if(!n){const f=Math.hypot(vel.x,vel.z),k=f>0?Math.max(0,f-GT.friction*GT.gravity*dt)/f:0;vel.x*=k;vel.z*=k;}} // your body drags to a stop on the floor
-  rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?215:150,rig.position.z));
+  rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>XF+55?240:rig.position.x>4500?215:150,rig.position.z));
   free=n?0:free+dt;
   if(rig.position.x>1200&&rig.position.y>WT.deck-0.1&&rig.position.y<WT.deck+3){ // on the walkway: the tank is solid
     const dx=rig.position.x+head.x-WT.x,dz=rig.position.z+head.z-WT.z,d=Math.hypot(dx,dz)||1;
@@ -1641,7 +1645,7 @@ function blip(f,len=0.07,vol=0.12,type='square',when=0){
 }
 function sounds(){
   if(ac){ac.resume();return;}
-  const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C();
+  const C=window.AudioContext||window.webkitAudioContext;if(!C)return;ac=new C({latencyHint:0.06});
   {const o=ac.destination,m=ac.createGain();m.connect(o);ac.mkReal=o;ac.mkOut=m;Object.defineProperty(ac,'destination',{get:()=>m});} // all sound goes through one place, so the camera can record it
   loadSong();
   const buf=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate),d=buf.getChannelData(0);
@@ -2023,8 +2027,8 @@ await tick(0.253);if(false){
   coat.rotation.x=-Math.PI/2;coat.position.set(M,0.008,0);scene.add(coat);
 }
 const mall_white=new THREE.MeshBasicMaterial({visible:false}),mall_frame2=solid(0x17131c),mall_wood2=solid(0x8a4b2a),mall_night2=new THREE.MeshBasicMaterial({color:0x2a1260,fog:false,side:THREE.BackSide});
-await tick(0.254);slab(0.3,4.6,34,M+10,2.3,0,mall_white);
-slab(0.3,4.6,4.1,M-10,2.3,-14.95,mall_white);slab(0.3,4.6,28.1,M-10,2.3,2.95,mall_white);slab(0.3,2.1,1.8,M-10,3.55,-12,mall_white); // with a doorway to the mod room
+await tick(0.254);const oldSides=[slab(0.3,4.6,34,M+10,2.3,0,mall_white)];
+slab(0.3,4.6,4.1,M-10,2.3,-14.95,mall_white);oldSides.push(slab(0.3,4.6,28.1,M-10,2.3,2.95,mall_white));slab(0.3,2.1,1.8,M-10,3.55,-12,mall_white); // with a doorway to the mod room
 gapWall(M-10,M+10,4.6,0.3,17,[[M,1.53]],(w,h,d,x,y,z)=>slab(w,h,d,x,y,z,mall_white));gapWall(M-10,M+10,4.6,0.3,-17,[],(w,h,d,x,y,z)=>slab(w,h,d,x,y,z,mall_white));
 // pitched glass roof frame
 await tick(0.255);
@@ -2276,6 +2280,7 @@ function status(t){netStatus=t;show();}
 // ---- proximity voice: each player sends their mic straight to the others, heard louder the closer they are ----
 let voice=null,voiceAsked=null,voiceSince=0;
 await tick(0.282);const ringing=new Map(),heard=new Map();
+const EARW={t:-1,n:0};
 window.heardCount=()=>VX.ok?[...friends.values()].filter(f=>f.target&&f.target.v).length:heard.size;
 const micTrack=()=>voice&&voice.getAudioTracks()[0];
 // ---- your voice goes the same way as your movements, in tiny packets, so whoever can see you can hear you. That includes the backup
@@ -2309,11 +2314,17 @@ setInterval(()=>{
 setInterval(()=>{ // keeps the mic alive: some headsets hand over a silent one when VR opens or after a sleep
   if(!VX.ok||me.mic===false||!voice||document.hidden)return;const now=performance.now();if(VX.of!==voice){vxStart();return;}
   if(!ac||ac.state!=='running'){VX.got=now;return;}
-  if((VX.zero>5||now-VX.got>5000)&&now>VX.next){VX.tries++;VX.next=now+Math.min(60000,5000*2**VX.tries);VX.plain=VX.tries%2===1;voiceRestart();}
+  if((VX.zero>15||now-VX.got>5000)&&now>VX.next){VX.tries++;VX.next=now+Math.min(60000,5000*2**VX.tries);VX.plain=VX.tries%2===1;voiceRestart();}
 },1000);
-function voiceRestart(){
-  const v=voice;vxStop();voice=null;MICBAR.stop();if(v)for(const t of v.getTracks()){t.onended=null;t.stop();}for(const c of ringing.values())c.close();ringing.clear();
-  voiceAsked=null;return voiceStart();
+let voiceSwap=false;
+async function voiceRestart(){ // a fresh mic, but the old one is only let go once the new one is really here
+  if(!voice){voiceAsked=null;return voiceStart();}
+  if(voiceSwap)return;voiceSwap=true;const old=voice;let late=false;
+  const ask=navigator.mediaDevices.getUserMedia({audio:VX.plain?true:MICWANT}).then(v=>{if(late||voice!==old){for(const t of v.getTracks())t.stop();return null;}return v;},()=>null);
+  const v=await Promise.race([ask,new Promise(r=>setTimeout(()=>{late=true;r(null);},6000))]);voiceSwap=false;
+  if(!v||voice!==old)return;
+  vxStop();MICBAR.stop();for(const t of old.getTracks()){t.onended=null;t.stop();}for(const c of ringing.values())c.close();ringing.clear();
+  voice=null;voiceAsked=null;MICQ.stream=v;return voiceStart();
 }
 function vxHear(d,late){ // someone is talking
   const f=friends.get(d.f);if(!f||!ac||!VX.ok||isBlocked(f.uid)||!Array.isArray(d.d)||d.d.length>25||(Array.isArray(d.b)&&d.b.includes(myId)))return;
@@ -2328,14 +2339,16 @@ function vxHear(d,late){ // someone is talking
 }
 function vxPlay(h,a){
   const n=a.numberOfFrames,b=ac.createBuffer(1,n,a.sampleRate);try{a.copyTo(b.getChannelData(0),{planeIndex:0,format:'f32-planar'});}catch(e){a.close();return;}a.close();
-  const now=ac.currentTime;if(h.next<now+0.01)h.next=now+h.late;else if(h.next>now+1.2)return; // too far behind: skip to catch up
-  const s=ac.createBufferSource();s.buffer=b;s.connect(h.vol);s.start(h.next);h.next+=b.duration;h.played++;
+  const now=ac.currentTime;if(h.next<now+0.01){if(h.played>10&&now-h.next<0.6)h.extra=Math.min(0.3,(h.extra||0)+0.05);h.next=now+h.late+(h.extra||0);}else if(h.next>now+1.2)return; // too far behind: skip to catch up
+  const s=ac.createBufferSource(),over=h.next-now>h.late+(h.extra||0)+0.3?1.12:1;s.buffer=b;s.playbackRate.value=over;s.connect(h.vol);s.start(h.next);h.next+=b.duration/over;h.played++; // running late: a touch faster until it is back in step
+  if(h.extra&&h.played%50===0)h.extra=Math.max(0,h.extra-0.02);
 }
 function vxDrop(id){const h=VX.heard.get(id);if(!h)return;VX.heard.delete(id);h.vol.disconnect();h.pan.disconnect();try{h.dec.close();}catch(e){}}
 const inApp=/[?&]app=1/.test(location.search)||!!window.getDigitalGoodsService; // the installed app, not the browser
 function voiceHelp(){
   if(voiceState==='ON')return ['YOUR VOICE: '+'|'.repeat(MICBAR.level),'NO LINES WHEN YOU TALK?','LEAVE ANY PARTY OR CALL,','THEN PRESS 1'];
   if(voiceState==='ASKING')return inApp?['YOUR HEADSET IS ASKING.','CHOOSE ALLOW. IF YOU CAN\'T','SEE IT, PRESS 1 AGAIN']:['THE HEADSET IS ASKING.','PRESS 1 AGAIN TO LEAVE VR,','THEN TAP ALLOW'];
+  if(voiceState==='NO ANSWER')return inApp?['YOUR APP IS TOO OLD TO ASK.','GET THE NEWEST MONKSTER APP','AND INSTALL IT OVER THIS ONE']:['CLOSE THE GAME, OPEN IT','AGAIN AND PRESS ALLOW'];
   if(voiceState==='BLOCKED')return ['ALLOW THE MICROPHONE FOR','MONKSTER IN YOUR QUEST','SETTINGS, THEN PRESS 1'];
   if(voiceState==='NO MIC FOUND')return ['CHECK YOUR HEADSET MIC,','THEN PRESS 1'];
   return [];
@@ -2344,20 +2357,23 @@ function voiceStart(){
   if(voice)return Promise.resolve();if(voiceAsked)return voiceAsked;
   voiceState='ASKING';voiceSince=performance.now();show();
   const media=navigator.mediaDevices;
-  return voiceAsked=(media?media.getUserMedia({audio:VX.plain?true:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}):Promise.reject(new Error('none'))).then(v=>{
+  const kept=MICQ.stream;MICQ.stream=null;const live=kept&&kept.getAudioTracks().some(t=>t.readyState==='live');
+  const mine=voiceAsked=(live?Promise.resolve(kept):media?media.getUserMedia({audio:VX.plain?true:MICWANT}):Promise.reject(new Error('none'))).then(v=>{
     if(voice){for(const t of v.getTracks())t.stop();return;} // already answered another time
     voice=v;micOK=true;const t=micTrack();t.enabled=me.mic!==false;voiceState=t.enabled?'ON':'OFF';
     for(const c of ringing.values())c.close();ringing.clear(); // ring everyone again with the working mic
     t.onended=()=>{if(voice!==v)return;voice=null;MICBAR.stop();for(const c of ringing.values())c.close();ringing.clear();voiceState='OFF';show();if(me.mic!==false)voiceStart();}; // the headset took the mic away (it went to sleep): get it back
     MICBAR.start(v);
-  },e=>{if(voice)return;voiceState=e.name==='NotFoundError'||e.name==='NotReadableError'?'NO MIC FOUND':'BLOCKED';}).then(()=>{voiceAsked=null;show();});
+  },e=>{if(voice)return;voiceState=e.name==='NotFoundError'||e.name==='NotReadableError'?'NO MIC FOUND':'BLOCKED';}).then(()=>{if(voiceAsked===mine)voiceAsked=null;show();});
+  setTimeout(()=>{if(voiceAsked===mine&&!voice){voiceAsked=null;voiceState='NO ANSWER';show();}},9000); // it never says ASKING for ever
+  return mine;
 }
 async function voiceSet(on){
   if(on&&voice&&micTrack()&&micTrack().enabled)return voiceRestart(); // pressed while it is on already: start the mic afresh
-  me.mic=on;me.mv=1;saveMe();
+  me.mic=on;me.mv=2;saveMe();
   if(on&&!voice){
     const s_=renderer.xr.isPresenting&&renderer.xr.getSession();
-    if(voiceAsked&&performance.now()-voiceSince>1500){if(inApp)voiceAsked=null;else if(s_){s_.end();return;}} // the app asks again; in the browser it can only be answered outside VR
+    if(voiceAsked&&performance.now()-voiceSince>1500){if(inApp)voiceAsked=null;else if(s_){micBtn.hidden=false;s_.end();return;}} // the app asks again; in the browser it can only be answered outside VR
     await voiceStart();
   }
   const t=micTrack();if(t){t.enabled=on;voiceState=on?'ON':'OFF';}else if(!on&&!voiceAsked)voiceState='OFF';
@@ -2389,7 +2405,8 @@ function voiceRing(pid){
   ringing.set(pid,c);c.on('close',()=>ringing.delete(pid));c.on('error',()=>ringing.delete(pid));
 }
 setInterval(()=>{
-  if(ac&&ac.state==='suspended')ac.resume();
+  if(ac&&ac.state!=='running'&&ac.state!=='closed')ac.resume().catch(()=>{});
+  else if(ac&&!document.hidden){const t=ac.currentTime;if(t===EARW.t){if(++EARW.n===2){EARW.n=0;ac.suspend().then(()=>ac.resume()).catch(()=>{});}}else EARW.n=0;EARW.t=t;} // the headset says sound is on but nothing moves: start it again
   const now=Date.now();
   for(const [pid,c] of ringing){
     const state=c.peerConnection?c.peerConnection.iceConnectionState:'new';
@@ -3585,6 +3602,14 @@ const SHD=4.3,SHH=3.1,SHO=2.75; // how deep the shops go, how high they are, and
 for(const t of STALLS){t.z=(t.z0+t.z1)/2;t.hw=(t.z1-t.z0)/2-0.36;t.ow=t.hw-0.2;}
 // where you can stand in them
 const SHOP_HOLD=STALLS.flatMap(t=>{const x=(a,b)=>[a,b].map(d=>M+t.side*(9.86+d)).sort((p,q)=>p-q);return [[...x(-0.8,1.1),t.z-t.ow+0.22,t.z+t.ow-0.22],[...x(0.4,SHD-0.8),t.z-t.hw+0.72,t.z+t.hw-0.72]];});
+{ // the same walls to feel, with an opening at every shop (never drawn)
+  for(const o of oldSides)o.userData.soft=true;
+  const g=new THREE.Group();g.visible=false;scene.add(g);
+  for(const [side,a,b] of [[1,-17,17],[-1,-11.1,17]]){
+    const put=(z0,z1,y0,y1)=>{if(z1-z0<0.02)return;const o=new THREE.Mesh(new THREE.BoxGeometry(0.3,y1-y0,z1-z0),mall_white);o.position.set(M+side*10,(y0+y1)/2,(z0+z1)/2);g.add(o);};
+    let at=a;for(const t of STALLS.filter(t=>t.side===side).sort((p,q)=>p.z-q.z)){put(at,t.z-t.ow,0,4.6);put(t.z-t.ow,t.z+t.ow,2.9,4.6);at=t.z+t.ow;}put(at,b,0,4.6);
+  }
+}
 const DUMMY=new THREE.MeshLambertMaterial({map:RIG.grey,color:0x8d8a88});DUMMY.userData.fine=true;
 const SHOPART={ // the picture along the back wall
   PARTY(g,w,h){const c=['#ff3fb0','#35c8ff','#ffd93d','#35e85c','#ffffff'];g.fillStyle='#4a1590';g.fillRect(0,0,w,h);for(let i=0;i<240;i++){g.save();g.translate((i*97)%w,(i*61+i*i)%h);g.rotate(i);g.fillStyle=c[i%5];g.fillRect(-7,-3,14,6);g.restore();}for(let i=0;i<9;i++){const x=60+i*115,y=95+(i%3)*28;g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.moveTo(x,y+38);g.quadraticCurveTo(x+14,y+90,x-4,h);g.stroke();g.fillStyle=c[i%4];g.beginPath();g.ellipse(x,y,30,38,0,0,7);g.fill();g.fillStyle='rgba(255,255,255,.5)';g.beginPath();g.ellipse(x-10,y-14,7,11,.5,0,7);g.fill();}},
@@ -4464,8 +4489,8 @@ function punched(before,now,secs){
     // did the swing pass through your head or body?
     const path=new THREE.Line3(from,to),near=t=>path.closestPointToPoint(t,true,new THREE.Vector3()).distanceTo(t);
     if(Math.min(near(head_),near(chest_))>0.3)continue;
-    const flat=Math.hypot(v.x,v.z)||1,power=Math.min(16,speed*4);
-    vel.set(v.x/flat*power,Math.min(8,3+speed+Math.max(0,v.y)),v.z/flat*power);history.length=0;punchWait=netClock+0.6;
+    const flat=Math.hypot(v.x,v.z)||1,power=Math.min(10,speed*2.6);
+    vel.set(v.x/flat*power,Math.min(5,2+(speed+Math.max(0,v.y))*0.55),v.z/flat*power);history.length=0;punchWait=netClock+0.6;
     if(ac){tone(ac.destination,'sine',160,45,0.2,0.6);hiss(ac.destination,'lowpass',900,0.15,0.5);}
     return;
   }
@@ -7131,6 +7156,12 @@ const RATE={s:null,list:[],i:0,layer:null,fov:0.3,n:0,t:0,bad:0,good:0,wait:45,s
   blur(v){this.fov=v;if(this.layer)try{this.layer.fixedFoveation=v;}catch(e){}},
   tick(dt){
     if(!this.s||!renderer.xr.isPresenting)return;
+    const busy=capOn(); // while filming: a steady 72, softer at the very edges, and a slightly smaller picture for each eye
+    if(busy!==!!this.cap){this.cap=busy;this.n=this.t=this.bad=this.good=this.since=0;const s=this.s;
+      if(busy){this.wasFov=this.fov;this.blur(1);const r=[...this.list].reverse().find(r=>r>=72);if(r)try{s.updateTargetFrameRate(r).catch(()=>{});}catch(e){}}else{this.blur(this.wasFov||0.3);this.set();}
+      for(const h of VX.heard.values())h.pan.panningModel=busy?'equalpower':'HRTF';
+      try{s.requestAnimationFrame((t,f)=>{try{for(const v of f.getViewerPose(renderer.xr.getReferenceSpace()).views)if(v.requestViewportScale)v.requestViewportScale(busy?0.82:1);}catch(e){}});}catch(e){}}
+    if(busy){this.n++;this.t+=dt;if(this.t>=1){const f=this.n/this.t;this.n=this.t=0;this.since++;if(this.since>2){if(f<64){CAM.slow=Math.min(3,(CAM.slow||0)+1);this.good=0;}else if(++this.good>12){CAM.slow=Math.max(0,(CAM.slow||0)-1);this.good=0;}}}return;}
     this.n++;this.t+=dt;this.since+=dt;if(this.t<1)return;
     const fps=this.n/this.t,want=this.list[this.i]||this.s.frameRate||72;this.n=this.t=0;if(this.since<4)return;
     const save=()=>{try{localStorage.setItem('forest-rate',this.list[this.i]||90);}catch(e){}};
@@ -7153,7 +7184,7 @@ vr.onclick=async()=>{
   if(!navigator.xr)return tell('No VR in this browser. Open the game on your Quest in the Meta Quest Browser.');
   let ok=false;try{ok=await navigator.xr.isSessionSupported('immersive-vr');}catch(e){return tell('This page is blocking VR ('+e.name+'). Send this message to the game maker.');}
   if(!ok)return tell('This device cannot do VR. Open the game on a Quest headset in the Meta Quest Browser.');
-  if(voice)MICBAR.start(voice);else if(micOK)voiceStart(); // already allowed, so no box pops up
+  if(voice)MICBAR.start(voice);else if(micOK&&!voiceAsked)voiceStart(); // already allowed, so no box pops up
   tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(/Quest 2/i.test(navigator.userAgent)?1.1:1.3); // sharper than the headset's own setting
   try{
     const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
@@ -7183,7 +7214,7 @@ let warm=3,micOK=false;
 // ---- FREE-ROAM: through the green wall in the spawn room. An abandoned lab, a desert at sunset, caves under it and a maze of catacombs ----
 const XF=5000,inRoam=x=>x>4500,RFK={value:new THREE.Vector2(1,1)};
 const RO_TUBES=[],RO_DOORS={};let rseed=90210;const rr=()=>(rseed=(rseed*16807)%2147483647)/2147483647; // its own dice, so everyone gets the same place
-const RZ={};for(const k of ['lab','desert','cave','cata']){const g=new THREE.Group();g.visible=false;g.position.x=XF;g.userData.soft=true;scene.add(g);RZ[k]=g;}
+const RZ={};for(const k of ['lab','desert','cave','cata','sewer']){const g=new THREE.Group();g.visible=false;g.position.x=XF;g.userData.soft=true;scene.add(g);RZ[k]=g;}
 const RCOL=new THREE.Group();RCOL.visible=false;RCOL.position.x=XF;scene.add(RCOL); // only felt, never drawn
 const rcl=(x,a,b)=>x<a?a:x>b?b:x,rsm=(a,b,x)=>{const t=rcl((x-a)/(b-a),0,1);return t*t*(3-2*t);};
 const rh3=(x,y,z)=>{let h=Math.imul(x,374761393)+Math.imul(y,668265263)+Math.imul(z,1440670441)|0;h=Math.imul(h^h>>>13,1274126177);return ((h^h>>>16)>>>0)/4294967296;};
@@ -7234,7 +7265,7 @@ const LABR=[ // the first 15 rooms, then the corridors: x0,x1,z0,z1,height
 const LABD=[ // doors: middle, and which way the wall runs. The last number: 1 = always open
   [0,226,'x'],[-25,122,'x'],[-8,122,'x'],[7,122,'x'],[24,122,'x'],[0,122,'x',1],[-8,104,'x'],[7,104,'x'],[-25,104,'x'],[24,104,'x'],[0,104,'x',1],[-28,100,'x'],[-16,100,'x'],[0,100,'x'],[18,100,'x'],[30,100,'x'],
   [-28,90,'x'],[-16,90,'x'],[18,90,'x'],[-12,85,'z'],[12,85,'z'],[-20,85,'z'],[24,85,'z'],[0,80,'x'],[0,72,'x'],[0,240,'x',2]
-].map(([x,z,ax,free],i)=>[Math.round(LMX(x)),Math.round(LMZ(z)),ax,free]).flatMap((q,i)=>i===23?[[0,150,'x',1],[0,172,'x',1],[-38,150,'x'],[-14,150,'x'],[-38,172,'x'],[-14,172,'x'],[15,150,'x'],[15,172,'x'],[38,150,'x'],[38,172,'x'],[-30,177,'x'],[-11,184,'z'],[30,177,'x'],[11,187,'z'],q]:[q]).map(([x,z,ax,free],i)=>({x,z,ax,free:!!free,i,open:0,w:free===2?1.52:free?1.94:1,h:free===2?2.86:free?2.9:2.5}));
+].map(([x,z,ax,free],i)=>[Math.round(LMX(x)),Math.round(LMZ(z)),ax,free]).flatMap((q,i)=>i===23?[[0,150,'x',1],[0,172,'x',1],[-38,150,'x'],[-14,150,'x'],[-38,172,'x'],[-14,172,'x'],[15,150,'x'],[15,172,'x'],[38,150,'x'],[38,172,'x'],[-30,177,'x'],[-11,184,'z'],[30,177,'x'],[11,187,'z'],[50,147.5,'z'],q]:[q]).map(([x,z,ax,free],i)=>({x,z,ax,free:!!free,i,open:0,w:free===2?1.52:free?1.94:1,h:free===2?2.86:free?2.9:2.5}));
 const labBlock=[]; // where furniture stands, so the monster walks round it
 const labRoomAt=(x,z)=>LABR.find(r=>x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1);
 {
@@ -7465,7 +7496,7 @@ function caveAt(x,y,z){ // how much air there is round a point: below 0 is insid
 const CN=41,CC=125/41,KE=21,CX0=-162.5,CZ0=-125-(KE+0.5)*CC,cOpen=new Uint8Array(CN*CN),cAt=(i,k)=>i>=0&&k>=0&&i<CN&&k<CN&&cOpen[k*CN+i]>0,cI=x=>Math.floor((x-XF-CX0)/CC),cK=z=>Math.floor((z-CZ0)/CC),cX=i=>XF+CX0+(i+0.5)*CC,cZ=k=>CZ0+(k+0.5)*CC;
 const inHoleF=(x,z)=>x>35&&x<69&&z>-77&&z<-31;
 function roamFloor(x,z,y){
-  const u=x-XF;if(z>=71.7)return 0;
+  const u=x-XF;if(u>62&&z>71)return swFloor(u);if(z>=71.7)return 0;
   const a=u-CF.x0,c=z-CF.z0,under=y<-7,hole=inHoleF(u,z);
   if((under||hole)&&a>=0&&c>=0&&a<CF.nx-1&&c<CF.nz-1){const i=Math.floor(a),k=Math.floor(c),W=CF.nx,f=(p,q)=>{const n=q*W+p,t=CF.TF[n],b=CF.CFl[n];return !isNaN(b)&&(under||y<t-1.1)?b:under?CAVEY:t;},m=(p,q,t)=>p+(q-p)*t,p=a-i,q=c-k;return m(m(f(i,k),f(i+1,k),p),m(f(i,k+1),f(i+1,k+1),p),q);}
   return under?CAVEY:gy(u,z);
@@ -7579,7 +7610,115 @@ const cataChunks=[];
   RO_DOORS.say('CATACOMBS',1.7,0.36,'#1a0f0a','#ff8a4a',-27.5,Y0+2.45,CZ0+(KE+0.5)*CC,Math.PI/2,RZ.cave);
 }
 await tick(0.99695);
-// ---- the four monsters of free-roam ----
+// ---- THE SEWERS: a new room at the end of the lab's corridor, a hole broken through its wall, and a drain down to a brick maze 125 by 150 metres ----
+const SwX=41,SwZ=49,SwC=3.06,SwX0=72,SwZ0=72,SwK=25,SwY=-3,SwZC=SwZ0+(SwK+0.5)*SwC,swOpen=new Uint8Array(SwX*SwZ),swAt=(i,k)=>(i===-1&&k===SwK)||(i>=0&&k>=0&&i<SwX&&k<SwZ&&swOpen[k*SwX+i]>0),swI=x=>Math.floor((x-XF-SwX0)/SwC),swK=z=>Math.floor((z-SwZ0)/SwC);
+const swFloor=u=>u<=63?0:u>=71?SwY:SwY*(u-63)/8,sewChunks=[],SEW={water:[],room:{id:'sewroom',x0:50,x1:62,z0:141,z1:158,h:4,lamps:[]},drips:[],t:3};
+{
+  const seedWas=rseed;rseed=31337; // its own dice again: nothing else in free-roam moves
+  const set=(i,k,v=1)=>{if(i>0&&k>0&&i<SwX-1&&k<SwZ-1)swOpen[k*SwX+i]=Math.max(swOpen[k*SwX+i],v);},seen=new Set(),st=[[0,12]],key=(a,b)=>a+','+b;seen.add(key(0,12));set(1,25);
+  while(st.length){const [a,b,px,py]=st[st.length-1],o=[[1,0],[-1,0],[0,1],[0,-1]].filter(([x,y])=>a+x>=0&&b+y>=0&&a+x<20&&b+y<24&&!seen.has(key(a+x,b+y)));if(!o.length){st.pop();continue;}
+    const turn=o.filter(([x,y])=>x!==px||y!==py),L=turn.length&&rr()<0.72?turn:o,[x,y]=L[Math.floor(rr()*L.length)]; // it likes to turn
+    seen.add(key(a+x,b+y));set(a*2+1+x,b*2+1+y);set((a+x)*2+1,(b+y)*2+1);st.push([a+x,b+y,x,y]);}
+  for(let c=0;c<112;c++){const a=Math.floor(rr()*19),b=Math.floor(rr()*24);if(rr()<0.5)set(a*2+2,b*2+1);else set(Math.floor(rr()*20)*2+1,Math.floor(rr()*23)*2+2);} // loops, so there is always another way round
+  const rooms=[[1,24],[9,5],[23,3],[35,9],[15,15],[29,17],[5,37],[19,29],[35,27],[11,43],[25,41],[35,39],[5,11],[27,31],[13,35],[21,21]];
+  for(const [a,b] of rooms)for(let i=a;i<a+3;i++)for(let k=b;k<b+3;k++)set(i,k,2);
+  for(let i=4;i<14;i++)set(i,25);for(let k=9;k<42;k++)set(5,k);for(let i=5;i<18;i++){set(i,9);set(i,41);} // from the first chamber: straight on, or long halls to either side
+  swOpen[SwK*SwX]=1;
+  const mid=new Set(rooms.map(([a,b])=>key(a+1,b+1))),room=(i,k)=>i>=0&&k>=0&&i<SwX&&k<SwZ&&swOpen[k*SwX+i]===2;
+  // ---- lamps in cages, along the top of the tunnels: amber, sick green, a few red, some failing, some dead ----
+  const cx=i=>SwX0+(i+0.5)*SwC,cz=k=>SwZ0+(k+0.5)*SwC,LP=[],near=new Map();
+  for(let k=0;k<SwZ;k++)for(let i=0;i<SwX;i++){if(!swAt(i,k)||i<0)continue;const c=mid.has(key(i,k));if(!(c||(!room(i,k)&&(i*2+k*3)%5===0)))continue;const q=rr(),s=c?(q<0.8?'on':'flick'):q<0.62?'on':q<0.8?'flick':'dead',col=c?[0.45,1,0.62]:rr()<0.68?[1,0.68,0.34]:rr()<0.8?[0.4,1,0.6]:[1,0.22,0.14];LP.push({i,k,x:cx(i),y:SwY+(c?2.55:2.56),z:cz(k),c:col,s,p:c?2.1:1.75,f:s==='flick'?1+Math.floor(rr()*2):0});}
+  for(const l of LP){if(l.s==='dead')continue;const D=new Map([[l.k*SwX+l.i,0]]),Q=[[l.i,l.k]];while(Q.length){const [a,b]=Q.shift(),d=D.get(b*SwX+a);const bent=a!==l.i&&b!==l.k&&!(room(a,b)&&Math.abs(a-l.i)<2&&Math.abs(b-l.k)<2),n=b*SwX+a;if(!near.has(n))near.set(n,[]);near.get(n).push([l,bent?0.3:1]);if(d>=(bent?2:4))continue;for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){const u=a+x,v=b+y;if(u<0||!swAt(u,v)||D.has(v*SwX+u))continue;D.set(v*SwX+u,d+1);Q.push([u,v]);}}}
+  const RL2=[{x:53,y:3.7,z:145,i:1.9,c:[0.8,0.98,0.9]},{x:58.5,y:3.7,z:150,i:1.9,c:[1,0.7,0.4]},{x:54,y:3.7,z:155,i:0.9,c:[0.8,0.98,0.9],f:2},{x:66.5,y:0.6,z:SwZC,i:0.7,c:[1,0.62,0.3]}];
+  const add_=(L,x,y,z,nx,ny,nz,R)=>{for(const [l,w] of L){const dx=l.x-x,dy=l.y-y,dz=l.z-z,d2=dx*dx+dy*dy+dz*dz,d=Math.sqrt(d2)||1,k=(l.i>=0&&l.p?l.p:l.i)*w*(0.25+0.75*Math.max(0,(dx*nx+dy*ny+dz*nz)/d))/(1+d2*0.17);if(l.f===1)R[3]+=k*0.8;else if(l.f===2)R[4]+=k*0.8;else{R[0]+=k*l.c[0];R[1]+=k*l.c[1];R[2]+=k*l.c[2];}}};
+  const light=(x,y,z,nx,ny,nz)=>{const R=[0.034,0.042,0.036,0,0];if(x<SwX0){add_(RL2.map(l=>[l,(x>62)!==(l.x>62)?0.35:1]),x,y,z,nx,ny,nz,R);return R;}const a=x+nx*0.4,b=z+nz*0.4;let i=rcl(Math.floor((a-SwX0)/SwC),0,SwX-1),k=rcl(Math.floor((b-SwZ0)/SwC),0,SwZ-1);const L=near.get(k*SwX+i);if(L)add_(L,x,y,z,nx,ny,nz,R);return R;};
+  await tick(0.99691);
+  // ---- brick, slime, concrete, rust and water ----
+  const bricks=(g,w,h,slime)=>{g.fillStyle='#2b2a26';g.fillRect(0,0,w,h);const H=h/24,W=w/8;for(let r=0;r<24;r++)for(let i=-1;i<9;i++){const x=(i+(r%2)*0.5)*W,t=rr(),v=t<0.12?0.62:0.82+rr()*0.3,c=t>0.93?[122,112,96]:[112+rr()*22,80+rr()*14,62+rr()*10];g.fillStyle='rgb('+c.map(q=>q*v|0).join()+')';g.fillRect(x+1.5,r*H+1.5,W-3,H-3);g.fillStyle='rgba(255,240,220,.07)';g.fillRect(x+2,r*H+2,W-4,2);g.fillStyle='rgba(0,0,0,.2)';g.fillRect(x+2,(r+1)*H-4,W-4,2.5);}
+    rblot(g,w,h,46,['24,30,22','54,66,44','18,18,16','130,128,108'],16,90,0.36);for(let i=0;i<26;i++){const x=rr()*w,y=rr()*h*0.7,l=40+rr()*200,q=g.createLinearGradient(0,y,0,y+l),c=rr()<0.5?'196,200,180':'34,46,30';q.addColorStop(0,'rgba('+c+',.42)');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x,y,2+rr()*8,l);}
+    if(slime){const q=g.createLinearGradient(0,h,0,h*0.72);q.addColorStop(0,'rgba(22,34,18,.95)');q.addColorStop(0.45,'rgba(44,66,30,.75)');q.addColorStop(1,'rgba(60,84,40,0)');g.fillStyle=q;g.fillRect(0,h*0.7,w,h*0.3);for(let i=0;i<70;i++){const x=rr()*w,y=h*(0.76+rr()*0.08),l=12+rr()*70;g.fillStyle='rgba('+(50+rr()*40|0)+','+(80+rr()*46|0)+',36,.55)';g.beginPath();g.ellipse(x,y,2+rr()*4,l*0.5,0,0,6.3);g.fill();}}
+    for(let i=0;i<7;i++)rcrack(g,rr()*w,rr()*h,12,11,'rgba(10,10,8,.8)',1.6);rgrit(g,w,h,9000,['rgba(0,0,0,.14)','rgba(255,255,240,.07)']);};
+  const wallT=rtex(512,512,(g,w,h)=>bricks(g,w,h,true)),vaultT=rtex(512,512,(g,w,h)=>bricks(g,w,h,false));
+  const floorT=rtex(512,512,(g,w,h)=>{g.fillStyle='#4b4a42';g.fillRect(0,0,w,h);const T=w/3;for(let i=0;i<3;i++)for(let k=0;k<3;k++){const s=66+rr()*20;g.fillStyle='rgb('+(s+4|0)+','+(s+3|0)+','+(s-6|0)+')';g.fillRect(i*T+2,k*T+2,T-4,T-4);}rblot(g,w,h,60,['22,26,18','44,60,32','90,88,72','14,16,14'],16,100,0.5);for(let i=0;i<16;i++){g.fillStyle='rgba(150,176,160,.13)';g.beginPath();g.ellipse(rr()*w,rr()*h,20+rr()*50,10+rr()*30,rr()*3,0,6.3);g.fill();}for(let i=0;i<8;i++)rcrack(g,rr()*w,rr()*h,12,12,'rgba(8,8,6,.8)',1.7);rgrit(g,w,h,10000,['rgba(0,0,0,.2)','rgba(220,220,200,.1)']);});
+  const waterT=rtex(512,512,(g,w,h)=>{g.fillStyle='#2c3d22';g.fillRect(0,0,w,h);rblot(g,w,h,60,['20,30,16','66,84,40','40,54,26'],20,90,0.5);for(let i=0;i<150;i++){const x=rr()*w,y=rr()*h,l=20+rr()*90;g.strokeStyle='rgba('+(rr()<0.6?'190,220,160':'12,18,8')+','+(0.1+rr()*0.28)+')';g.lineWidth=1+rr()*2.4;for(const o of [0,-w]){g.beginPath();g.moveTo(x+o,y);g.bezierCurveTo(x+o+l*0.3,y-7,x+o+l*0.7,y+7,x+o+l,y);g.stroke();}}for(let i=0;i<46;i++){g.fillStyle='rgba(206,214,170,'+(0.2+rr()*0.35)+')';g.beginPath();g.arc(rr()*w,rr()*h,1+rr()*5,0,6.3);g.fill();}});
+  const metalT=rtex(256,256,(g,w,h)=>{g.fillStyle='#d2d2cc';g.fillRect(0,0,w,h);rblot(g,w,h,44,['120,66,30','84,44,20','60,66,60'],8,46,0.6);for(let i=0;i<12;i++){const x=rr()*w,l=30+rr()*120,y=rr()*h;const q=g.createLinearGradient(0,y,0,y+l);q.addColorStop(0,'rgba(110,56,22,.7)');q.addColorStop(1,'rgba(110,56,22,0)');g.fillStyle=q;g.fillRect(x,y,2+rr()*5,l);}rgrit(g,w,h,3000,['rgba(0,0,0,.2)','rgba(255,255,255,.12)']);});
+  const mats={wall:rmat(wallT),vault:rmat(vaultT),floor:rmat(floorT),water:rmat(waterT),fall:rmat(waterT.clone()),metal:rmat(metalT)};mats.fall.map.needsUpdate=true;for(const m of Object.values(mats))m.side=THREE.DoubleSide;SEW.water=[mats.water.map,mats.fall.map];
+  const B=RBuild(light,15),SP=1.45,RIS=1.32,arc=t=>SP+RIS*Math.sqrt(Math.max(0,1-(2*t-1)*(2*t-1))),V=p=>[p[0]/3.06,p[1]/3.06];
+  const geo=(k,g,m,c,q={})=>{const at=light(m.elements[12],m.elements[13],m.elements[14],0,1,0),lt=q.lit||at.map(v=>v*1.15);B.geo(k,g,m,c,{lit:lt,solid:q.solid,us:q.us,vs:q.vs});},H=Math.PI/2,TOR=new THREE.TorusGeometry(1,0.13,7,18);
+  const rust=[0.52,0.4,0.3],grey=[0.42,0.45,0.44],dk=[0.14,0.15,0.15];
+  const barrel=(x,z,down,c)=>{const y=x>=SwX0?SwY:0;if(down)geo('metal',rCYL,rM(x,y+0.28,z,H,rr()*3,0,0.28,0.85,0.28),c,{solid:true});else{geo('metal',rCYL,rM(x,y+0.43,z,0,0,0,0.28,0.86,0.28),c,{solid:true});for(const e of [0.28,0.58])geo('metal',rCYL,rM(x,y+e,z,0,0,0,0.295,0.03,0.295),c);if(c[1]>0.5)geo('metal',rCYL,rM(x,y+0.865,z,0,0,0,0.23,0.01,0.23),[0.35,1,0.4],{lit:[1.1,1.3,1.1]});}};
+  const rubble=(x,y,z,n,sp)=>{for(let i=0;i<n;i++){const a=rr()*6.28,q=Math.sqrt(rr())*sp,s=0.08+rr()*0.15;geo('vault',rBOX,rM(x+Math.sin(a)*q,y+s*0.3,z+Math.cos(a)*q,rr()*0.6,rr()*6,rr()*0.6,s*1.9,s,s),[0.95,0.9,0.85]);}};
+  for(let k=0;k<SwZ;k++){if(k%7===0)await tick(0.99691+k*1e-7);for(let i=0;i<SwX;i++){if(!swOpen[k*SwX+i])continue;const x0=SwX0+i*SwC,z0=SwZ0+k*SwC,X=swAt(i-1,k)||swAt(i+1,k),Z=swAt(i,k-1)||swAt(i,k+1),rm=room(i,k),mx=cx(i),mz=cz(k);
+    B.quad('floor',[x0,SwY,z0+SwC],[SwC,0,0],[0,0,-SwC],{step:1.1,uv:(s,t,p)=>[p[0]/3.06,p[2]/3.06]});
+    // the round brick roof
+    const N=8,hc=(s,t)=>SwY+Math.max(X?arc(t):SP,Z?arc(s):SP),NA=Z?N:2,NB=X?N:2,at=(s,t)=>[x0+s*SwC,hc(s,t),z0+t*SwC];
+    for(let a=0;a<NA;a++)for(let b=0;b<NB;b++){const q=[at(a/NA,b/NB),at((a+1)/NA,b/NB),at((a+1)/NA,(b+1)/NB),at(a/NA,(b+1)/NB)],u1=[q[1][0]-q[0][0],q[1][1]-q[0][1],q[1][2]-q[0][2]],v1=[q[3][0]-q[0][0],q[3][1]-q[0][1],q[3][2]-q[0][2]];let n=[u1[1]*v1[2]-u1[2]*v1[1],u1[2]*v1[0]-u1[0]*v1[2],u1[0]*v1[1]-u1[1]*v1[0]];const l=Math.hypot(...n)||1;n=n.map(v=>v/l*(n[1]>0?-1:1));
+      const uv=p=>X&&!Z?[p[0]/3.06,(p[1]*0.9+Math.abs(p[2]-mz)*-0.8)/3.06]:[p[2]/3.06,(p[1]*0.9+Math.abs(p[0]-mx)*-0.8)/3.06],L=q.map(p=>light(p[0]+n[0]*0.05,p[1]+n[1]*0.05,p[2]+n[2]*0.05,...n));
+      for(const t of [[0,1,2],[0,2,3]]){B.tri('vault',t.map(e=>q[e]),n,t.map(e=>uv(q[e])),[1,1,1],L[t[0]].map((v,j)=>(v+L[t[1]][j]+L[t[2]][j])/3));}B.solid([...q[0],...q[1],...q[2]]);B.solid([...q[0],...q[2],...q[3]]);}
+    // walls
+    for(const [dx,dz,ox,oz,ax,az,v] of [[0,-1,0,0,1,0,Z],[0,1,SwC,SwC,-1,0,Z],[-1,0,0,SwC,0,-1,X],[1,0,SwC,0,0,1,X]]){if(swAt(i+dx,k+dz))continue;const nx=-dx,nz=-dz,P=(u,y,d=0)=>[x0+ox+ax*u+nx*d,SwY+y,z0+oz+az*u+nz*d];
+      B.quad('wall',P(0,0),[ax*SwC,0,az*SwC],[0,SP,0],{step:0.75,uv:(s,t)=>[s,t*SP/3.06],solid:true});
+      if(v){const n=10;for(let e=0;e<n;e++){const a=e/n,b=(e+1)/n,A=P(a*SwC,SP),C=P(b*SwC,SP),D=P(b*SwC,arc(b)),E=P(a*SwC,arc(a)),l=light((A[0]+C[0])/2+nx*0.1,SwY+2,(A[2]+C[2])/2+nz*0.1,nx,0,nz),U=(q,s)=>[s,(q[1]-SwY)/3.06];B.tri('wall',[A,C,D],[nx,0,nz],[U(A,a),U(C,b),U(D,b)],[1,1,1],l);if(arc(a)>SP+0.01)B.tri('wall',[A,D,E],[nx,0,nz],[U(A,a),U(D,b),U(E,a)],[1,1,1],l);B.solid([...A,...C,...D]);if(arc(a)>SP+0.01)B.solid([...A,...D,...E]);}}
+      // a drain in the wall with water pouring out of it
+      if(rr()<(v?0.34:0.055)){const r=0.34+rr()*0.16,y=0.85+rr()*0.25,m=P(SwC/2,y,0.03),ry=Math.atan2(nx,nz);geo('metal',TOR,rM(m[0],m[1],m[2],0,ry,0,r,r,r),rust);const d=P(SwC/2,y,0.015);geo('metal',rCYL,rM(d[0],d[1],d[2],H,0,0,0.01,0.01,0.01),dk);B.geo('metal',new THREE.CircleGeometry(r,18),rM(d[0],d[1],d[2],0,ry,0),[0.02,0.025,0.02],{lit:[0.4,0.5,0.4]});
+        if(rr()<0.6){const w=r*0.62,a=P(SwC/2-w,y-r*0.55,0.05),bq=P(SwC/2-w*1.25,0.02,0.34);const L=light(m[0]+nx*0.3,SwY+0.7,m[2]+nz*0.3,nx,0.3,nz).map(q=>q*1.7+0.012);B.quad('fall',a,[ax*w*2,0,az*w*2],[bq[0]-a[0],bq[1]-a[1],bq[2]-a[2]],{lit:L,uv:(s,t)=>[t*0.5,s*0.4]});const c=P(SwC/2,0.018,0.42);B.geo('water',new THREE.CircleGeometry(r*1.7,16),rM(c[0],c[1],c[2],-H,0,0),[1.1,1.15,1],{lit:light(c[0],c[1],c[2],0,1,0).map(q=>q*1.3)});SEW.drips.push([m[0],m[1],m[2]]);}
+        else for(let e=-1;e<2;e++){const g=P(SwC/2+e*r*0.5,y,0.05);geo('metal',rCYL6,rM(g[0],g[1],g[2],0,0,0,0.02,r*1.8*(e?0.86:1),0.02),grey);}}}
+    // the stream down the middle, and its stone edges
+    const sh=0.52,lo=(x,z)=>light(x,SwY+0.05,z,0,1,0).map(v=>v*1.35),wq=(ax,az,w,d,flow)=>B.quad('water',[ax-w/2,SwY+0.014,az+d/2],[w,0,0],[0,0,-d],{step:0.8,uv:(s,t,p)=>flow?[p[0]/2.4,p[2]/2.4]:[p[2]/2.4,p[0]/2.4],col:[1.15,1.2,1.05]}),lip=(ax,az,w,d)=>B.geo('floor',rBOX,rM(ax,SwY+0.03,az,0,0,0,w,0.06,d),[1.35,1.33,1.22],{lit:light(ax,SwY+0.1,az,0,1,0)});
+    if(mid.has(key(i,k))){wq(mx,mz,SwC*1.02,SwC*1.02,true);for(const e of [-1,1]){lip(mx,mz+e*SwC*0.51,SwC*1.02+0.24,0.12);lip(mx+e*SwC*0.51,mz,0.12,SwC*1.02);}}
+    else{const c=rm?rooms.find(([a,b])=>i>=a&&i<a+3&&k>=b&&k<b+3):null,arms=[[1,0],[-1,0],[0,1],[0,-1]].filter(([a,b])=>{if(!swAt(i+a,k+b))return false;if(!c)return true;const ci=c[0]+1,ck=c[1]+1;return (i===ci||k===ck)&&(i+a===ci&&k+b===ck||!(room(i+a,k+b)&&(i+a-c[0]>=0&&i+a<c[0]+3&&k+b>=c[1]&&k+b<c[1]+3)))&&(a?k===ck:i===ci);});
+      if(arms.length){const has=(a,b)=>arms.some(q=>q[0]===a&&q[1]===b);wq(mx,mz,sh*2,sh*2,has(1,0)||has(-1,0));for(const [a,b] of arms){const l=SwC/2-sh;wq(mx+a*(sh+l/2),mz+b*(sh+l/2),a?l:sh*2,a?sh*2:l,!!a);for(const e of [-1,1])lip(mx+a*(sh+l/2)+(a?0:e*(sh+0.06)),mz+b*(sh+l/2)+(a?e*(sh+0.06):0),a?l:0.12,a?0.12:l);}for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]])if(!has(a,b))lip(mx+a*(sh+0.06),mz+b*(sh+0.06),a?0.12:sh*2+0.24,a?sh*2+0.24:0.12);}}
+    // brick ribs and pipes along the straight stretches
+    const sx=!rm&&swAt(i-1,k)&&swAt(i+1,k)&&!swAt(i,k-1)&&!swAt(i,k+1),sz=!rm&&swAt(i,k-1)&&swAt(i,k+1)&&!swAt(i-1,k)&&!swAt(i+1,k);
+    if((sx||sz)&&(i+k)%2===0){const n=10,q=[];for(let e=0;e<=n;e++)q.push([e/n*SwC,arc(e/n)]);q.unshift([0,0]);q.push([SwC,0]);for(let e=0;e+1<q.length;e++){const [a,h0]=q[e],[b,h1]=q[e+1],inn=(u,h)=>{const d=[SwC/2-u,1.1-h],l=Math.hypot(...d);return [u+d[0]/l*0.09,h+d[1]/l*0.09];},[c,h2]=inn(a,h0),[d,h3]=inn(b,h1),W=0.17,W3=(u,h,w)=>sx?[mx+w,SwY+Math.max(0,h),z0+u]:[x0+u,SwY+Math.max(0,h),mz+w];
+        const A=W3(c,h2,-W),C=W3(d,h3,-W),dv=[C[0]-A[0],C[1]-A[1],C[2]-A[2]];const pw=sx?[W*2,0,0]:[0,0,W*2];B.quad('vault',sx?W3(d,h3,-W):A,sx?[-dv[0],-dv[1],-dv[2]]:dv,pw,{uv:(s,t)=>[t*0.11,s*Math.hypot(...dv)/3.06],col:[0.86,0.84,0.8]});
+        for(const w of [-W,W]){const p=[W3(a,h0,w),W3(b,h1,w),W3(d,h3,w),W3(c,h2,w)],nn=sx?[Math.sign(w),0,0]:[0,0,Math.sign(w)],l=light(p[2][0]+nn[0]*0.2,p[2][1],p[2][2]+nn[2]*0.2,...nn);B.tri('vault',[p[0],p[1],p[2]],nn,[[0,0],[0.2,0],[0.2,0.05]],[0.8,0.78,0.74],l);B.tri('vault',[p[0],p[2],p[3]],nn,[[0,0],[0.2,0.05],[0,0.05]],[0.8,0.78,0.74],l);}}}
+    if(sx||sz){const e=(sx?k:i)%4<2?-1:1,pipe=(off,y,r,c)=>geo('metal',r>0.07?rCYL:rCYL6,sx?rM(mx,SwY+y,mz+e*off,0,0,H,r,SwC,r):rM(mx+e*off,SwY+y,mz,H,0,0,r,SwC,r),c,{vs:2});pipe(1.24,1.92,0.085,rust);pipe(1.4,1.62,0.05,grey);if((sx?k:i)%3===0)pipe(1.02,2.2,0.045,[0.2,0.36,0.24]);
+      if((sx?i:k)%3===0)geo('metal',rCYL,sx?rM(mx,SwY+1.92,mz+e*1.24,0,0,H,0.12,0.09,0.12):rM(mx+e*1.24,SwY+1.92,mz,H,0,0,0.12,0.09,0.12),grey);
+      if(rr()<0.07){const y=1.2,p=sx?[mx,SwY+y,mz-e*1.42]:[mx-e*1.42,SwY+y,mz],ry=sx?(e>0?0:Math.PI):(e>0?H:-H);geo('metal',TOR,rM(p[0],p[1],p[2],0,ry,0,0.2),[0.66,0.16,0.1]);for(let q=0;q<3;q++)geo('metal',rCYL6,rM(p[0],p[1],p[2],0,ry,q*1.047,0.016,0.38,0.016),[0.6,0.15,0.1]);}
+      if(rr()<0.06)barrel(mx+(sx?(rr()-0.5)*1.6:-e*1.14),mz+(sx?-e*1.14:(rr()-0.5)*1.6),false,rr()<0.4?[0.3,0.62,0.28]:[0.5,0.36,0.2]);
+      if(rr()<0.07)rubble(mx+(sx?0:-e*1.1),SwY,mz+(sx?-e*1.1:0),7,0.42);}
+    // a chamber: pillars, barrels, and sometimes a ladder up to a street far above
+    if(swAt(i+1,k)&&swAt(i,k+1)&&swAt(i+1,k+1)){B.geo('vault',rCYL,rM(x0+SwC,SwY+0.85,z0+SwC,0,0,0,0.27,1.7,0.27),[0.95,0.92,0.86],{solid:true,lit:light(x0+SwC-0.5,SwY+1.2,z0+SwC-0.5,0.7,0,0.7).map(v=>v*0.9),us:0.6,vs:0.6});geo('floor',rCYL,rM(x0+SwC,SwY+0.09,z0+SwC,0,0,0,0.38,0.18,0.38),[1.2,1.2,1.1]);geo('floor',rCYL,rM(x0+SwC,SwY+1.62,z0+SwC,0,0,0,0.38,0.14,0.38),[1.2,1.2,1.1]);}
+  }}
+  for(const [n,[a,b]] of rooms.entries()){if(n===0)continue;const x=SwX0+a*SwC,z=SwZ0+b*SwC;for(const [u,v,ci,ck,di,dk_] of [[0.7,0.7,a,b,-1,-1],[SwC*3-0.7,0.6,a+2,b,1,-1],[0.6,SwC*3-0.7,a,b+2,-1,1]])if(rr()<0.85&&!swAt(ci+di,ck)&&!swAt(ci,ck+dk_)){barrel(x+u,z+v,false,rr()<0.45?[0.3,0.62,0.28]:[0.5,0.36,0.2]);if(rr()<0.5)barrel(x+u+(u>3?-0.7:0.7),z+v,rr()<0.4,[0.45,0.3,0.18]);}rubble(x+SwC*3-0.9,SwY,z+SwC*3-0.9,10,0.6);}
+  // the lamps
+  for(const l of LP){const lit=l.s==='on'?l.c.map(v=>v*1.5+0.25):l.s==='flick'?[0.15,0.15,0.13,l.f===1?1.4:0,l.f===2?1.4:0]:[0.12,0.12,0.12];B.geo('metal',rCYL,rM(l.x,l.y+0.12,l.z,0,0,0,0.12,0.1,0.12),grey,{lit:[0.2,0.22,0.2]});B.geo('metal',rBALL,rM(l.x,l.y,l.z,0,0,0,0.075,0.1,0.075),[1,1,1],{lit});for(let q=0;q<4;q++)B.geo('metal',rCYL6,rM(l.x+Math.sin(q*H)*0.1,l.y,l.z+Math.cos(q*H)*0.1,0,0,0,0.008,0.2,0.008),dk,{lit:[0.3,0.3,0.3]});}
+  await tick(0.99692);
+  // ---- the pipe down from the hole ----
+  const ring=(u,q)=>{const f=swFloor(u),a=q/18*Math.PI*2,y=1.0-Math.cos(a)*1.18;return [u,f+Math.max(0,y),SwZC+Math.sin(a)*1.18];};
+  for(let e=0;e<14;e++){const u0=62.15+e*(9.85/14),u1=u0+9.85/14;for(let q=0;q<18;q++){const p=[ring(u0,q),ring(u1,q),ring(u1,q+1),ring(u0,q+1)],a=(q+0.5)/18*Math.PI*2,n=[0,Math.cos(a),-Math.sin(a)],bot=p.every(v=>v[1]<=swFloor(v[0])+0.001),L=light((u0+u1)/2,p[0][1]+n[1]*0.1,p[0][2]+n[2]*0.1,...n),us=[[u0/2,q/9],[u1/2,q/9],[u1/2,(q+1)/9],[u0/2,(q+1)/9]];for(const t of [[0,1,2],[0,2,3]]){B.tri(bot?'floor':'metal',t.map(w=>p[w]),n,t.map(w=>us[w]),bot?[1.1,1.1,1]:[0.62,0.56,0.48],L);if(!bot)B.solid(t.flatMap(w=>p[w]));}}
+    if(e%3===0){for(let q=0;q<18;q++){const a=q/18*Math.PI*2,b=(q+1)/18*Math.PI*2,P=(w,r,u)=>[u,swFloor(u)+Math.max(0,1-Math.cos(w)*r),SwZC+Math.sin(w)*r];B.tri('metal',[P(a,1.18,u0),P(b,1.18,u0),P(b,1.09,u0)],[-1,0,0],[[0,0],[1,0],[1,1]],[0.5,0.42,0.34],light(u0-0.2,1,SwZC,-1,0,0));B.tri('metal',[P(a,1.18,u0),P(b,1.09,u0),P(a,1.09,u0)],[-1,0,0],[[0,0],[1,1],[0,1]],[0.5,0.42,0.34],light(u0-0.2,1,SwZC,-1,0,0));}}}
+  for(let e=0;e<9;e++){const a=62.2+e*(9.8/9),b=a+9.8/9,w=0.2;B.quad('water',[a,swFloor(a)+0.016,SwZC+w],[b-a,swFloor(b)-swFloor(a),0],[0,0,-w*2],{uv:(s,t,p)=>[p[0]/2,p[2]/2]});}
+  geo('metal',rBALL,rM(66.5,swFloor(66.5)+2.08,SwZC,0,0,0,0.07),[1,0.8,0.5],{lit:[1.6,1.2,0.8]});
+  // a wall with a rough hole knocked through it
+  const holed=(x,y0,face,z0,z1,top,key)=>{const pts=[];for(let e=0;e<=20;e++){const w0=face<0?0.75:1.07,a=-w0+e/20*(Math.PI+w0*2),r=1.13+(face<0?0.02+rr()*0.2:0);pts.push([Math.cos(a)*r,Math.max(0,1.0+Math.sin(a)*r)]);}const sh=new THREE.Shape();sh.moveTo(z0-SwZC,0);const l=[...pts].reverse();sh.lineTo(l[0][0],0);for(const p of l)sh.lineTo(p[0],p[1]);sh.lineTo(l[l.length-1][0],0);sh.lineTo(z1-SwZC,0);if(top)for(const p of top)sh.lineTo(p[0],p[1]);else{sh.lineTo(z1-SwZC,4);sh.lineTo(z0-SwZC,4);}sh.closePath();
+    const g=new THREE.ShapeGeometry(sh),P=g.attributes.position,I=g.index;for(let i=0;i<I.count;i+=3){const ps=[0,1,2].map(e=>{const q=I.getX(i+e);return [x,y0+P.getY(q),SwZC+P.getX(q)];}),n=[face,0,0],L=[0,1,2,3,4].map(j=>ps.reduce((s,p)=>s+light(p[0]+face*0.1,p[1],p[2],...n)[j],0)/3);B.tri(key,ps,n,ps.map(p=>[(p[2])/3.06,(p[1]-y0)/3.06]),[1,1,1],L);B.solid(ps.flat());}return l;};
+  const edge=holed(61.88,0,-1,141,158,null,'wall');for(let e=0;e+1<edge.length;e++){const a=edge[e],b=edge[e+1],L=light(61.6,1,SwZC,-1,0,0).map(v=>v*0.75);const p=[[61.88,a[1],SwZC+a[0]],[61.88,b[1],SwZC+b[0]],[62.2,b[1]*0.98+0.01,SwZC+b[0]*1.0],[62.2,a[1]*0.98+0.01,SwZC+a[0]*1.0]];for(const t of [[0,1,2],[0,2,3]])B.tri('vault',t.map(w=>p[w]),[0,-0.7,0],[[0,e/9],[0,(e+1)/9],[0.12,(e+1)/9]],[0.8,0.72,0.66],L);if(e%2===0)geo('vault',rBOX,rM(61.8,Math.max(0.1,a[1]),SwZC+a[0]*1.03,rr()*0.4,rr()*0.5,rr()*0.6,0.18,0.13,0.26),[0.95,0.86,0.8]);}
+  {const top=[];for(let e=10;e>=0;e--)top.push([(e/10-0.5)*SwC,arc(e/10)]);holed(SwX0+0.01,SwY,1,SwZC-SwC/2,SwZC+SwC/2,top,'wall');}
+  rubble(60.6,0,SwZC-1.7,20,0.7);rubble(60.7,0,SwZC+1.75,20,0.7);rubble(60,0,SwZC,7,1);
+  // ---- the new room: old pumps that used to keep the water out ----
+  const r=SEW.room,f=(o,a,b,k='wall',q={})=>B.quad(k,o,a,b,{step:1,uv:(s,t,p)=>k==='floor'?[p[0]/3.06,p[2]/3.06]:[(Math.abs(a[0])>Math.abs(a[2])?p[0]:p[2])/3.06,p[1]/3.06],solid:true,...q});
+  f([50,0,158],[12,0,0],[0,0,-17],'floor',{solid:false});f([50,4,141],[12,0,0],[0,0,17],'vault',{uv:(s,t,p)=>[p[0]/3.06,p[2]/3.06]});f([50,0,141],[12,0,0],[0,4,0]);f([62,0,158],[-12,0,0],[0,4,0]);
+  f([50.12,0,146.5],[0,0,-5.5],[0,4,0]);f([50.12,0,158],[0,0,-9.5],[0,4,0]);f([50.12,2.5,148.5],[0,0,-2],[0,1.5,0]);for(const [z,s] of [[146.5,1],[148.5,-1]])B.quad('metal',s>0?[50,0,z]:[50.12,0,z],[0.12*s,0,0],[0,2.5,0],{col:[0.42,0.46,0.46],solid:true});B.quad('metal',[50,2.5,146.5],[0.12,0,0],[0,0,2],{col:[0.4,0.44,0.44]});
+  const pump=(x,z)=>{geo('metal',rBOX,rM(x,0.15,z,0,0,0,1.6,0.3,2.2),dk,{solid:true});geo('metal',rCYL,rM(x,0.95,z,H,0,0,0.55,1.5,0.55),[0.2,0.4,0.34],{solid:true});for(const e of [-0.6,0,0.6])geo('metal',rCYL,rM(x,0.95,z+e,H,0,0,0.6,0.08,0.6),grey);geo('metal',rCYL,rM(x,2.6,z,0,0,0,0.17,2.8,0.17),rust,{solid:true});geo('metal',TOR,rM(x-0.62,1.2,z,0,-H,0,0.24),[0.7,0.16,0.1]);for(let q=0;q<3;q++)geo('metal',rCYL6,rM(x-0.62,1.2,z,0,-H,q*1.047,0.018,0.44,0.018),[0.65,0.15,0.1]);labBlock.push([x-1.1,x+1.1,z-1.4,z+1.4]);};
+  pump(55.4,143.2);pump(59,143.2);pump(55.4,156.4);barrel(51,142,false,[0.5,0.36,0.2]);barrel(51.7,142.2,false,[0.3,0.62,0.28]);barrel(51.1,156.9,false,[0.5,0.36,0.2]);barrel(52.2,156.6,true,[0.45,0.3,0.18]);labBlock.push([50,52.6,141,143],[50,53,155.8,158]);
+  for(const [y,q,c] of [[3.5,0.14,rust],[3.1,0.08,grey]]){geo('metal',rCYL,rM(56,y,141.3,0,0,H,q,11.8,q),c,{vs:4});geo('metal',rCYL,rM(61.55,y,145.2,H,0,0,q,7.4,q),c,{vs:3});}
+  for(const l of RL2.slice(0,3)){B.geo('metal',rBOX,rM(l.x,3.93,l.z,0,0,0,1.3,0.1,0.3),grey,{lit:[0.3,0.32,0.3]});for(const e of [-0.07,0.07])B.geo('metal',rCYL6,rM(l.x,3.86,l.z+e,0,0,H,0.026,1.2,0.026),[1,1,1],{lit:l.f?[0.12,0.12,0.12,0,1.3]:l.c.map(v=>v*1.2+0.2)});}
+  B.geo('water',new THREE.CircleGeometry(1.1,20),rM(58.6,0.012,SwZC+0.1,-H,0,0,1.7,0.8,1),[1.1,1.15,1],{lit:[0.3,0.32,0.26]});
+  for(let e=0;e<8;e++)geo('metal',rBOX,rM(61.86,2.36,SwZC-1.4+e*0.4,0,0,0,0.02,0.16,0.36),e%2?[0.12,0.12,0.12]:[0.85,0.66,0.1]);
+  for(const o of B.done(RZ.sewer,mats)){o.geometry.computeBoundingSphere();const c=o.geometry.boundingSphere;sewChunks.push({o,x:c.center.x,z:c.center.z});}
+  // light coming down from the street in some of the chambers
+  {const M=new THREE.MeshBasicMaterial({map:(()=>{const c=document.createElement('canvas');c.width=64;c.height=128;const g=c.getContext('2d'),q=g.createLinearGradient(0,0,0,128);q.addColorStop(0,'rgba(170,255,200,.34)');q.addColorStop(1,'rgba(170,255,200,0)');g.fillStyle=q;g.fillRect(0,0,64,128);const e=g.createLinearGradient(0,0,64,0);e.addColorStop(0,'rgba(0,0,0,1)');e.addColorStop(0.5,'rgba(0,0,0,0)');e.addColorStop(1,'rgba(0,0,0,1)');g.globalCompositeOperation='destination-out';g.fillStyle=e;g.fillRect(0,0,64,128);return new THREE.CanvasTexture(c);})(),transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,fog:false,opacity:0.55});
+    rooms.forEach(([a,b],n)=>{const g=new THREE.Group();g.position.set(cx(a+1),SwY+1.35,cz(b+1));for(let e=0;e<3;e++){const o=new THREE.Mesh(new THREE.PlaneGeometry(1.5,2.6),M);o.rotation.y=e*1.047;g.add(o);}g.userData.soft=true;g.traverse(o=>o.userData.soft=true);RZ.sewer.add(g);sewChunks.push({o:g,x:g.position.x,z:g.position.z});});}
+  // signs
+  const S=(t,w,h,bg,fg,x,y,z,ry)=>{const m=RO_DOORS.say(t,w,h,bg,fg,x,y,z,ry,RZ.sewer);if(x>SwX0)sewChunks.push({o:m,x,z});return m;};
+  S('SEWERS',3,0.72,'#0c140c','#8dff6a',61.84,2.98,SwZC,-H);RO_DOORS.say('SEWERS',1.5,0.36,'#0c140c','#8dff6a',49.84,2.8,147.5,-H,RZ.lab);S('LAB',1.2,0.34,'#0c140c','#62ffa0',50.16,2.85,147.5,H);S('BACK TO THE LAB',1.7,0.3,'#0c140c','#62ffa0',SwX0+0.05,SwY+2.4,SwZC,H);
+  rooms.forEach(([a,b],n)=>{if(!n)return;for(const [i,k,dx,dz] of [[a+1,b,0,-1],[a+1,b+2,0,1],[a,b+1,-1,0],[a+2,b+1,1,0]])if(!swAt(i+dx,k+dz)){S('CHAMBER '+n,1.5,0.34,'#141812','#d8c98a',cx(i)+dx*(SwC/2-0.05),SwY+1.62,cz(k)+dz*(SwC/2-0.05),dx?-dx*H:(dz>0?Math.PI:0));break;}});
+  LABR.push(SEW.room);rseed=seedWas;
+}
+await tick(0.99693);
+// ---- the five monsters of free-roam ----
 const rMonM=new THREE.MeshLambertMaterial({vertexColors:true});rMonM.userData.fine=true; // some corners glow by themselves: eyes, crystals, veins
 rMonM.onBeforeCompile=s=>{s.vertexShader='attribute float em;varying float vEm;\n'+s.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nvEm=em;');s.fragmentShader='varying float vEm;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>','totalEmissiveRadiance+=vColor*vEm;');};
 function RPart(fine){const P=[],C=[],E=[],v=new THREE.Vector3(),S={
@@ -7591,7 +7730,7 @@ function RPart(fine){const P=[],C=[],E=[],v=new THREE.Vector3(),S={
   hook(pts,r,c,em=0,seg=6){for(let i=0;i+1<pts.length;i++){const n=pts.length-1;S.limb(pts[i],pts[i+1],r*(1-i/n*0.75),i===n-1?r*0.03:r*(1-(i+1)/n*0.75),c,{seg,rows:2,n:0.06,em});}return S;},
   bone(a,b,r,c){S.limb(a,b,r,r*0.9,c,{seg:6,rows:2,n:0.1});for(const p of [a,b])S.blob(p[0],p[1],p[2],r*1.6,r*1.5,r*1.5,c,{seg:6,rows:4,n:0.25});return S;},
   mesh(parent,x=0,y=0,z=0){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setAttribute('em',new THREE.Float32BufferAttribute(E,1));g.computeVertexNormals();if(fine===2){const A=new Map(),N=g.attributes.normal,n=P.length/3,K=i=>Math.round(P[i*3]*3000)+','+Math.round(P[i*3+1]*3000)+','+Math.round(P[i*3+2]*3000);for(let i=0;i<n;i++){const k=K(i),a=A.get(k)||[0,0,0];a[0]+=N.getX(i);a[1]+=N.getY(i);a[2]+=N.getZ(i);A.set(k,a);}for(let i=0;i<n;i++){const a=A.get(K(i)),l=Math.hypot(...a)||1;N.setXYZ(i,a[0]/l,a[1]/l,a[2]/l);}}const o=new THREE.Mesh(g,rMonM);o.position.set(x,y,z);o.frustumCulled=false;parent.add(o);return o;}};return S;}
-const RM_=['lab','desert','cave','cata'].map((z,i)=>({z,i,g:new THREE.Group(),pos:new THREE.Vector3(),yaw:0,chase:false,prey:'',lost:0,surf:0,sT:2,leave:0,goal:null,nav:null,flow:null,ft:-1,fw:0,walk:0,net:null,cry:0,vp:new THREE.Vector3(),vq:new THREE.Quaternion(),speed:[9,10.2,8.6,9][i],stroll:[3.2,2.2,2.4,2.4][i],see:[28,46,50,60][i]}));
+const RM_=['lab','desert','cave','cata','sewer'].map((z,i)=>({z,i,g:new THREE.Group(),pos:new THREE.Vector3(),yaw:0,chase:false,prey:'',lost:0,surf:0,sT:2,leave:0,goal:null,nav:null,flow:null,ft:-1,fw:0,walk:0,net:null,cry:0,vp:new THREE.Vector3(),vq:new THREE.Quaternion(),speed:[9,10.2,8.6,9,9][i],stroll:[3.2,2.2,2.4,2.4,2.8][i],see:[28,46,50,60,42][i],maze:z==='cata'||z==='sewer'}));
 for(const m of RM_){m.g.visible=false;m.g.userData.soft=true;m.body=new THREE.Group();m.g.add(m.body);scene.add(m.g);}
 { // 1. the lab climber: a long pale face with its mouth hanging open, on four enormous black legs
   const m=RM_[0],k=[0.035,0.035,0.04],b=m.body;b.position.y=1.15;
@@ -7648,6 +7787,61 @@ for(const m of RM_){m.g.visible=false;m.g.userData.soft=true;m.body=new THREE.Gr
   m.hips=[-1,1].map(e=>{const s=new THREE.Group();s.position.set(e*0.13,-0.08,0);b.add(s);RPart(2).limb([0,0.06,0],[e*0.03,-0.42,0.13],0.15,0.1,dk,{n:0.35,bulge:0.02}).mesh(s);const f=new THREE.Group();f.position.set(e*0.03,-0.42,0.13);s.add(f);RPart(2).limb([0,0.04,0],[0,-0.28,-0.18],0.1,0.06,dk,{n:0.35}).limb([0,-0.26,-0.18],[0,-0.46,-0.08],0.058,0.05,dk,{n:0.2}).limb([0,-0.42,-0.09],[0,-0.5,-0.03],0.055,0.085,[0.03,0.025,0.022],{n:0.05}).mesh(f);return {s,f,e};});
   m.tail=[];let at=new THREE.Group();at.position.set(0,-0.02,-0.18);b.add(at);for(let i=0;i<7;i++){const P=RPart(2);P.limb([0,0,0],[0,-0.02,-0.2],0.045-i*0.0045,0.041-i*0.0045,redC,{seg:7,rows:2,n:0.05});if(i===6)P.geo(new THREE.ConeGeometry(0.075,0.17,4),rM(0,-0.02,-0.27,-Math.PI/2,0,0),redC);P.mesh(at);m.tail.push(at);const n=new THREE.Group();n.position.set(0,-0.02,-0.2);at.add(n);at=n;}
 }
+{ // 5. the thing in the sewers: pale and bald, on long bent limbs, with a jaw that hangs open wider than its own face
+  const m=RM_[4],b=m.body,seedWas=rseed;rseed=777;
+  // wet skin: fine veins, pores and creases laid over every part from all three sides
+  const skinT=rtex(512,512,(g,w,h)=>{g.fillStyle='#c4c0be';g.fillRect(0,0,w,h);rblot(g,w,h,70,['232,228,226','168,132,128','140,136,136','190,158,152'],12,70,0.3);for(let i=0;i<60;i++)rcrack(g,rr()*w,rr()*h,14,8,'rgba(112,44,52,'+(0.12+rr()*0.25)+')',0.8+rr()*2.2);for(let i=0;i<90;i++){const x=rr()*w,y=rr()*h,l=20+rr()*70;g.strokeStyle='rgba('+(rr()<0.5?'70,44,42':'240,232,226')+',.2)';g.lineWidth=1+rr()*1.6;g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+l/2,y+rr()*18-9,x+l,y+rr()*10-5);g.stroke();}for(let i=0;i<110;i++){g.fillStyle='rgba(58,26,24,'+(0.25+rr()*0.5)+')';g.beginPath();g.ellipse(rr()*w,rr()*h,0.8+rr()*3.2,0.8+rr()*2.4,rr()*3,0,6.3);g.fill();}rgrit(g,w,h,16000,['rgba(60,30,28,.12)','rgba(255,246,240,.12)'],1);});
+  const wet=new THREE.MeshPhongMaterial({vertexColors:true,specular:0xb4b8b4,shininess:58});wet.userData.fine=true;
+  wet.onBeforeCompile=q=>{rMonM.onBeforeCompile(q);q.uniforms.sk={value:skinT};q.vertexShader='varying vec3 vO,vM;\n'+q.vertexShader.replace('vEm=em;','vEm=em;vO=position;vM=normal;');q.fragmentShader='uniform sampler2D sk;varying vec3 vO,vM;\n'+q.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\nvec3 tw=pow(abs(normalize(vM)),vec3(4.));tw/=tw.x+tw.y+tw.z;vec3 tx=texture2D(sk,vO.zy*2.4).rgb*tw.x+texture2D(sk,vO.xz*2.4).rgb*tw.y+texture2D(sk,vO.xy*2.4).rgb*tw.z;diffuseColor.rgb*=tx*1.36;');};
+  const W=(P,g)=>{const o=P.mesh(g);o.material=wet;return o;};
+  const skinS=p=>{const n=rnoise(p[0]*6,p[1]*6,p[2]*6+3),f=rnoise(p[0]*19,p[1]*19,p[2]*19),v=1-rsm(0.015,0.06,Math.abs(rnoise(p[0]*8+4,p[1]*8,p[2]*8)));let s=0.92+0.14*n+0.08*f,c=[0.80,0.765,0.74];const red=rsm(0.12,0.5,n);c=[c[0]+(0.70-c[0])*red*0.5,c[1]+(0.56-c[1])*red*0.5,c[2]+(0.55-c[2])*red*0.5];c=[c[0]*(1-v*0.2),c[1]*(1-v*0.34),c[2]*(1-v*0.24)];return [c[0]*s,c[1]*s,c[2]*s,0.05];};
+  b.position.y=0.95;const T=RPart(2);
+  T.limb([0,0,-0.78],[0,0.06,-0.1],0.17,0.2,skinS,{seg:18,rows:12,n:0.14}).limb([0,0.06,-0.14],[0,0.14,0.4],0.21,0.29,p=>{const c=skinS(p),k=0.72+0.28*Math.abs(Math.sin(p[2]*21));return [c[0]*k,c[1]*k,c[2]*k,0.05];},{seg:22,rows:20,n:0.1,bulge:0.06}).blob(0,0.02,-0.8,0.23,0.19,0.22,skinS).limb([0,0.18,0.30],[0,0.27,0.84],0.17,0.085,skinS,{seg:18,rows:12,n:0.2});
+  for(const e of [-1,1])T.blob(e*0.31,0.18,0.32,0.18,0.17,0.19,skinS,{seg:16,rows:12}).limb([e*0.07,0.22,0.36],[e*0.05,0.16,0.78],0.045,0.035,skinS,{rows:5});for(let i=0;i<9;i++)T.blob(0,[0.165,0.175,0.19,0.215,0.245,0.31,0.36,0.385,0.36][i],-0.74+i*0.13,0.05,0.045,0.06,skinS,{seg:12,rows:9});W(T,b);
+  // the head
+  const h=m.head=new THREE.Group();h.position.set(0,0.29,0.86);h.scale.setScalar(0.74);b.add(h);const H=RPart(2),A=Math.abs;
+  const eyeE=(x,y)=>Math.hypot((A(x)-0.103)/0.056,(y-0.043-(A(x)-0.103)*0.32)/0.036),nost=(x,y)=>Math.hypot((A(x)-0.024)/0.015,(y+0.083)/0.021),mou=(x,y)=>Math.hypot(x/0.142,(y+0.335)/(y>-0.335?0.185:0.195));
+  const shapeF=(p,v)=>{let [x,y,z]=p;if(y<-0.04)y=-0.04+(y+0.04)*1.82;const lo=rsm(-0.08,-0.52,y);x*=(1+0.07*rsm(0,0.2,y))*(1-0.40*lo);z*=1-0.16*lo;if(v.z>0.02){const f=rsm(0.02,0.3,v.z),q=mou(x,y);
+      z-=f*0.075*(1-rsm(0.55,1.3,eyeE(x,y)));const yb=0.082+0.42*(A(x)-0.045);z+=f*0.055*Math.exp(-(((y-yb)/0.022)**2))*(1-rsm(0.15,0.2,A(x)));for(let i=0;i<4;i++)z+=f*0.007*Math.sin((y-0.13)*150+Math.cos(x*22)*1.6)*(1-rsm(0.1,0.17,A(x)))*rsm(0.12,0.14,y)*(1-rsm(0.19,0.25,y))*0.25;
+      z+=f*0.05*Math.exp(-((x/0.032)**2)-(((y+0.04)/0.055)**2))+f*0.018*Math.exp(-(((A(x)-0.03)/0.016)**2)-(((y+0.078)/0.02)**2));z-=f*0.045*(1-rsm(0.5,1.15,nost(x,y)));z+=f*0.034*Math.exp(-(((A(x)-0.165)/0.04)**2)-(((y+0.04)/0.035)**2));z-=f*0.03*Math.exp(-(((A(x)-0.15)/0.035)**2)-(((y+0.17)/0.07)**2));
+      z-=f*0.30*(1-rsm(0.6,1.0,q));z+=f*0.024*Math.exp(-(((q-1.1)/0.09)**2));}
+    return [x,y,z];};
+  const face_=p=>{const [x,y,z]=p,n1=rnoise(x*26,y*26,z*26+5),n2=rnoise(x*70,y*70,z*70),n3=rnoise(x*150,y*150,z*150);let c=skinS(p).slice(0,3),k=1+0.10*n1+0.09*n2+0.07*n3;
+    const vein=Math.max(1-rsm(0.01,0.05,A(rnoise(x*17+3,y*17,z*17))),0.7*(1-rsm(0.01,0.05,A(rnoise(x*31,y*31+9,z*31)))));c=[c[0]*(1-0.18*vein),c[1]*(1-0.36*vein),c[2]*(1-0.27*vein)];
+    if(y>-0.02){const s=rnoise(x*46+7,y*46,z*46),t=rnoise(x*88,y*88+4,z*88);const m_=Math.max(0.8*rsm(0.60,0.68,s),0.65*rsm(0.62,0.72,t));c=[c[0]*(1-m_*0.62),c[1]*(1-m_*0.82),c[2]*(1-m_*0.84)];}
+    if(z>-0.02){const q=mou(x,y),e=eyeE(x,y);if(q<0.86){const d=0.7+0.4*n1;return [0.055*d,0.008*d,0.010*d];}
+      if(q<1.13&&z>0.02){const g=(0.8+0.35*n1+0.2*n2)*(0.6+0.4*rsm(0.86,1.0,q)),t=rsm(1.03,1.13,q+0.05*n1);return [(0.36*g)*(1-t)+c[0]*k*t*0.85,(0.09*g)*(1-t)+c[1]*k*t*0.6,(0.09*g)*(1-t)+c[2]*k*t*0.6];}
+      if(z>0.05&&nost(x,y)<1.05)return [0.028,0.011,0.011];
+      const ring=Math.exp(-(((e-1.35)/0.16)**2)),bag=Math.exp(-(((e-1.95)/0.12)**2))*(y<0.045?1:0.4);k*=(0.16+0.84*rsm(0.9,1.75,e))*(1-0.3*bag);c=[c[0]*(1-0.05*ring),c[1]*(1-0.3*ring),c[2]*(1-0.26*ring)];
+      k*=1-0.42*Math.exp(-(((q-1.24)/0.05)**2))-0.24*Math.exp(-(((q-1.42)/0.04)**2))*(y<-0.12?1:0);
+      const wr=(1-rsm(0.12,0.19,A(x)))*rsm(0.1,0.13,y)*(1-rsm(0.2,0.27,y));k*=1-0.5*wr*Math.max(0,Math.sin((y-0.13+A(x)*A(x)*0.9)*165+n1*1.3))**3;k*=1-0.55*Math.exp(-(((A(x)-0.017-0.1*(y-0.08))/0.005)**2))*rsm(0.06,0.08,y)*(1-rsm(0.12,0.15,y)); // the frown
+      k*=1-0.35*Math.exp(-(((A(x)-0.062-(-0.07-y)*0.42)/0.006)**2))*(1-rsm(-0.075,-0.06,y))*rsm(-0.2,-0.16,y);}
+    const g=(c[0]+c[1]+c[2])/3;return [0,1,2].map(i=>(c[i]*0.8+g*0.2)*k*1.12);};
+  {const g=new THREE.SphereGeometry(1,112,96),Q=g.attributes.position,q=new THREE.Vector3();const put_=v=>{const n=1+0.03*(rnoise(v.x*2.2,v.y*2.2,v.z*2.2)+0.5*rnoise(v.x*5,v.y*5,v.z*5));return shapeF([v.x*n*0.25,v.y*n*0.33,v.z*n*0.29],v);};
+    for(let i=0;i<Q.count;i++){q.fromBufferAttribute(Q,i);Q.setXYZ(i,...put_(q));}g.computeVertexNormals();const N=g.attributes.normal;for(let r=0;r<=96;r++){const a=r*113,z=a+112,v=[N.getX(a)+N.getX(z),N.getY(a)+N.getY(z),N.getZ(a)+N.getZ(z)],l=Math.hypot(...v)||1;N.setXYZ(a,v[0]/l,v[1]/l,v[2]/l);N.setXYZ(z,v[0]/l,v[1]/l,v[2]/l);}
+    const TW=1024,TH=640,c=document.createElement('canvas');c.width=TW;c.height=TH;const x_=c.getContext('2d'),im=x_.createImageData(TW,TH),D=im.data;
+    for(let j=0;j<TH;j++){if(j%64===0)await tick(0.99706+j*1e-9);const th=(j+0.5)/TH*Math.PI,st=Math.sin(th);for(let i=0;i<TW;i++){const ph=(i+0.5)/TW*Math.PI*2;q.set(-Math.cos(ph)*st,Math.cos(th),Math.sin(ph)*st);const k=face_(put_(q)),o=(j*TW+i)*4;D[o]=rcl(k[0],0,1)*255;D[o+1]=rcl(k[1],0,1)*255;D[o+2]=rcl(k[2],0,1)*255;D[o+3]=255;}}
+    x_.putImageData(im,0,0);const t=new THREE.CanvasTexture(c);t.anisotropy=8;const mt=new THREE.MeshPhongMaterial({map:t,specular:0xc8ccca,shininess:64,emissive:0xffffff,emissiveMap:t,emissiveIntensity:0.09});mt.userData.fine=true;const o=new THREE.Mesh(g,mt);o.frustumCulled=false;h.add(o);m.skin=mt;}
+  // milky eyes, far back under the brow
+  {const t=rtex(256,256,(g,w,h)=>{g.fillStyle='#6d6562';g.fillRect(0,0,w,h);rblot(g,w,h,20,['120,60,56','150,140,134'],14,60,0.35);for(let i=0;i<34;i++){const a=rr()*6.3;rcrack(g,128+Math.cos(a)*120,128+Math.sin(a)*120,9,8,'rgba(130,30,30,.35)',0.8+rr());}const q=g.createRadialGradient(128,128,8,128,128,58);q.addColorStop(0,'#a3adb0');q.addColorStop(0.55,'#76828a');q.addColorStop(0.86,'#343b3f');q.addColorStop(1,'rgba(30,34,36,0)');g.fillStyle=q;g.beginPath();g.arc(128,128,58,0,6.3);g.fill();g.strokeStyle='rgba(230,240,240,.25)';g.lineWidth=1.2;for(let i=0;i<60;i++){const a=i/60*6.283;g.beginPath();g.moveTo(128+Math.cos(a)*18,128+Math.sin(a)*18);g.lineTo(128+Math.cos(a)*(40+rr()*12),128+Math.sin(a)*(40+rr()*12));g.stroke();}g.fillStyle='#0a0a0b';g.beginPath();g.arc(128,128,13,0,6.3);g.fill();g.fillStyle='rgba(255,255,255,.95)';g.beginPath();g.arc(108,104,8,0,6.3);g.fill();const s=g.createLinearGradient(0,40,0,128);s.addColorStop(0,'rgba(20,8,8,.95)');s.addColorStop(1,'rgba(20,8,8,0)');g.fillStyle=s;g.fillRect(0,0,w,128);},false);
+    const g=new THREE.SphereGeometry(0.043,24,18),P=g.attributes.position,U=g.attributes.uv;for(let i=0;i<P.count;i++)U.setXY(i,0.5+P.getX(i)/0.086,0.5+P.getY(i)/0.086);const mt=new THREE.MeshPhongMaterial({map:t,specular:0xffffff,shininess:120,emissive:0xffffff,emissiveMap:t,emissiveIntensity:0.1});mt.userData.fine=true;m.eyes=[-1,1].map(e=>{const o=new THREE.Mesh(g,mt);o.frustumCulled=false;h.add(o);o.position.x=e*0.103;o.position.y=0.041;return o;});}
+  // where the skin really is, so teeth and eyes sit in it
+  const at=(x,y)=>{let lo=0,hi=0;const yy=y<-0.04?-0.04+(y+0.04)/1.82:y,l=rsm(-0.08,-0.52,y),w=0.25*(1+0.07*rsm(0,0.2,y))*(1-0.4*l);return 0.29*(1-0.16*l)*Math.sqrt(Math.max(0.03,1-(yy/0.33)**2-(x/w)**2));};
+  const ivory=p=>{const s=0.86+0.25*rnoise(p[0]*50,p[1]*50,p[2]*50);return [0.80*s,0.72*s,0.52*s,0.10];},tip=(x,y,l,r,e)=>{const z=at(x,y)-0.012;H.hook([[x,y+e*0.025,z-0.014],[x*1.0,y-e*l*0.5,z+0.012],[x*0.97,y-e*l,z+0.002]],r,ivory,0,9);};
+  for(let i=-6;i<=6;i++){const x=i*0.0205,y=-0.335+0.185*Math.sqrt(Math.max(0.02,1-(x/0.142)**2)),a=A(i),l=a===1?0.112:a===3?0.088:a===0?0.05:a===5?0.055:0.062;if(i===0)continue;tip(x,y+0.002,l,a===1?0.0165:a===3?0.0145:0.0118,1);}
+  for(let r=0;r<2;r++)for(let i=0;i<15;i++){const a=Math.PI*(1.06+i/14*0.88),x=Math.cos(a)*(0.128-r*0.03),y=-0.335+Math.sin(a)*(0.18-r*0.035),z=at(x,y)-0.02-r*0.05;H.blob(x,y+0.014,z,0.0118,0.021,0.0118,ivory,{seg:9,rows:7,n:0.12,rz:-x*2});}
+  H.blob(0,-0.435,0.075,0.062,0.026,0.115,p=>{const g=1-0.4*Math.exp(-((p[0]/0.008)**2)),s=(0.9+0.2*rnoise(p[0]*40,p[1]*40,p[2]*40))*g;return [0.52*s,0.20*s,0.21*s,0.06];},{seg:22,rows:14,n:0.05,rx:0.28});
+  H.blob(0,-0.33,-0.02,0.13,0.19,0.06,[0.03,0.004,0.006],{seg:16,rows:10,n:0});
+  for(const o of m.eyes)o.position.z=at(0.105,0.045)-0.092;
+  for(const e of [-1,1]){H.hook([[e*0.128,-0.235,0.125],[e*0.121,-0.33,0.115],[e*0.104,-0.44,0.10]],0.013,p=>{const c=skinS(p);return [c[0]*0.5,c[1]*0.22,c[2]*0.22,0.04];},0,8);H.hook([[e*0.235,0.0,-0.02],[e*0.27,0.04,-0.05],[e*0.272,0.085,-0.075]],0.036,skinS,0,9);}
+  for(const [x,l] of [[-0.052,0.19],[0.058,0.15],[0.0,0.1]])H.limb([x,-0.24,at(x,-0.24)-0.004],[x*1.05,-0.24-l,at(x,-0.24)-0.01],0.0016,0.0010,[0.75,0.8,0.78],{seg:5,rows:2,n:0,em:0.12});
+  W(H,h);
+  const claw=p=>{const s=0.8+0.3*rnoise(p[0]*20,p[1]*20,p[2]*20);return [0.13*s,0.10*s,0.085*s];};
+  m.arms=[-1,1].map(e=>{const s=new THREE.Group();s.position.set(e*0.34,0.14,0.32);b.add(s);W(RPart(2).limb([0,0.03,0],[e*0.3,-0.36,-0.06],0.105,0.05,skinS,{seg:16,rows:14,n:0.26,bulge:0.022}).blob(e*0.3,-0.36,-0.06,0.058,0.056,0.058,skinS,{seg:10,rows:8}),s);const f=new THREE.Group();f.position.set(e*0.3,-0.36,-0.06);s.add(f);const F=RPart(2);F.limb([0,0,0],[-e*0.03,-0.68,0.16],0.05,0.032,skinS,{seg:14,rows:16,n:0.26,bulge:0.022}).blob(-e*0.03,-0.70,0.2,0.06,0.035,0.085,skinS,{seg:12,rows:8});
+      for(let i=0;i<4;i++){const x=-e*0.03+(i-1.5)*0.04;F.hook([[x,-0.70,0.25],[x*1.1+(i-1.5)*0.025,-0.65,0.35],[x*1.1+(i-1.5)*0.04,-0.71,0.45]],0.021,skinS,0,8);F.spike([x*1.1+(i-1.5)*0.038,-0.69,0.43],[x*1.1+(i-1.5)*0.045,-0.73,0.53],0.014,claw);}W(F,f);return {s,f,e};});
+  m.hips=[-1,1].map(e=>{const s=new THREE.Group();s.position.set(e*0.17,0.0,-0.8);b.add(s);W(RPart(2).limb([0,0.03,0],[e*0.24,-0.30,0.26],0.115,0.052,skinS,{seg:16,rows:14,n:0.26,bulge:0.024}).blob(e*0.24,-0.3,0.26,0.06,0.06,0.06,skinS,{seg:10,rows:8}),s);const f=new THREE.Group();f.position.set(e*0.24,-0.30,0.26);s.add(f);const F=RPart(2);F.limb([0,0,0],[0,-0.6,-0.24],0.052,0.032,skinS,{seg:14,rows:16,n:0.26,bulge:0.02}).blob(0,-0.62,-0.16,0.05,0.03,0.12,skinS,{seg:12,rows:8});for(let i=0;i<3;i++){const x=(i-1)*0.045;F.hook([[x,-0.62,-0.07],[x*1.3,-0.6,0.03],[x*1.4,-0.645,0.11]],0.02,skinS,0,8);F.spike([x*1.4,-0.63,0.09],[x*1.5,-0.655,0.17],0.013,claw);}W(F,f);return {s,f,e};});
+  rseed=seedWas;
+}
 await tick(0.9971-0.00004);
 // ---- finding the way: a map of squares for each place, with every wall in it ----
 function rNav(x0,z0,nx,nz,cs,free,pass){const N={x0,z0,nx,nz,cs,free:new Uint8Array(nx*nz),e:new Uint8Array(nx*nz)};const X=i=>x0+(i+0.5)*cs,Z=k=>z0+(k+0.5)*cs;N.X=X;N.Z=Z;
@@ -7660,26 +7854,27 @@ function rNav(x0,z0,nx,nz,cs,free,pass){const N={x0,z0,nx,nz,cs,free:new Uint8Ar
   N.any=()=>{for(;;){const c=Math.floor(Math.random()*nx*nz);if(N.free[c])return c;}};return N;}
 {
   const door=(ax,az,bx,bz)=>{const r=labRoomAt(ax,az),q=labRoomAt(bx,bz);if(r===q)return true;return LABD.some(d=>d.z>72.5&&(d.ax==='x'?Math.abs(ax-bx)<0.1&&(az-d.z)*(bz-d.z)<0&&Math.abs(ax-d.x)<d.w-0.3:Math.abs(az-bz)<0.1&&(ax-d.x)*(bx-d.x)<0&&Math.abs(az-d.z)<d.w-0.3));};
-  RM_[0].nav=rNav(-50,72,100,125,1,(x,z)=>{const r=labRoomAt(x,z);if(!r)return false;return !labBlock.some(b=>x>b[0]&&x<b[1]&&z>b[2]&&z<b[3]);},door);
+  RM_[0].nav=rNav(-50,72,113,125,1,(x,z)=>{const r=labRoomAt(x,z);if(!r)return false;return !labBlock.some(b=>x>b[0]&&x<b[1]&&z>b[2]&&z<b[3]);},door);
   RM_[1].nav=rNav(-122,-196,61,64,4,(x,z)=>Math.hypot(x-MOUTH[0],z-MOUTH[1])>19&&z<52);
   RM_[2].nav=rNav(CF.x0,CF.z0,CF.nx-1,CF.nz-1,1,(x,z)=>{const f=CF.CFl[Math.floor(z-CF.z0)*CF.nx+Math.floor(x-CF.x0)];if(isNaN(f)||x<-29||f>-9)return false;for(const [a,b] of [[0,0],[0.7,0],[-0.7,0],[0,0.7],[0,-0.7]])if(caveAt(XF+x+a,f+1.7,z+b)<0.35)return false;return true;});
   RM_[3].nav=rNav(CX0,CZ0,CN,CN,CC,(x,z,i,k)=>cAt(i,k)&&(i<37||Math.abs(k-KE)>1));
+  RM_[4].nav=rNav(SwX0,SwZ0,SwX,SwZ,SwC,(x,z,i,k)=>swAt(i,k)&&(i>3||Math.abs(k-SwK)>1));
   for(const m of RM_)m.flow=new Int16Array(m.nav.nx*m.nav.nz);
   {const N=RM_[2].nav,f=N.flow(N.cell(XF+14,-122),RM_[2].flow);for(let i=0;i<f.length;i++)if(f[i]<0)N.free[i]=0;f.fill(-1);} // no wandering off to a pocket it can't get into
 }
 const RO={was:false,zone:'',kill:-1,killer:0,hold:new THREE.Vector3(),grace:6,send:0,empty:99,known:new Set(),immune:new Map(),keep:null,snd:null,sndZ:'',in:false};
-const rzone=(x,y,z)=>z>=71.7?'lab':y<-7?(x-XF<-37.5?'cata':'cave'):'desert';
-const RSP={lab:[0,0,193.5,0],desert:[0,0,62,0],cave:[52.5,-8.6,-64,0],cata:[-36,-24,-125,Math.PI/2]};
+const rzone=(x,y,z)=>x-XF>62.2&&z>71?'sewer':z>=71.7?'lab':y<-7?(x-XF<-37.5?'cata':'cave'):'desert';
+const RSP={lab:[0,0,193.5,0],desert:[0,0,62,0],cave:[52.5,-8.6,-64,0],cata:[-36,-24,-125,Math.PI/2],sewer:[74,-3,SwZC,-Math.PI/2]};
 function roamSpawn(z){const s=RSP[z];spawnAt({at:[XF+s[0],roamFloor(XF+s[0],s[2],s[1]+0.3),s[2]],face:s[3]});}
-function rmReset(m){const P={lab:[-9,89],desert:[-70,-150],cave:[62,-201],cata:[CX0+4.5,CZ0+4.5]}[m.z];m.pos.set(XF+P[0],0,P[1]);m.chase=false;m.prey='';m.goal=null;m.surf=0;m.leave=0;}
+function rmReset(m){const P={lab:[-9,89],desert:[-70,-150],cave:[62,-201],cata:[CX0+4.5,CZ0+4.5],sewer:[SwX0+39.5*SwC,SwZ0+47.5*SwC]}[m.z];m.pos.set(XF+P[0],0,P[1]);m.chase=false;m.prey='';m.goal=null;m.surf=0;m.leave=0;}
 RM_.forEach(rmReset);
-const rmFloor=m=>m.z==='lab'?0:m.z==='desert'?gy(m.pos.x-XF,m.pos.z):m.z==='cata'?CAVEY:roamFloor(m.pos.x,m.pos.z,-12);
+const rmFloor=m=>m.z==='lab'?0:m.z==='desert'?gy(m.pos.x-XF,m.pos.z):m.z==='cata'?CAVEY:m.z==='sewer'?SwY:roamFloor(m.pos.x,m.pos.z,-12);
 function rmMove(m,tx,tz,sp,dt){ // one step along the shortest way there
   const N=m.nav,c=N.cell(m.pos.x,m.pos.z),t=N.cell(tx,tz);if(c<0||t<0)return 0;
   m.fw-=dt;if(m.ft!==t&&(m.fw<=0||m.ft<0)){N.flow(t,m.flow);m.ft=t;m.fw=0.2;}
   let gx,gz;const nx=N.nx;
-  if(c===t||(m.z!=='cata'&&N.clear(m.pos.x,m.pos.z,tx,tz))){gx=tx;gz=tz;if(c===t&&N.free[c]&&m.z==='cata'){gx=tx;gz=tz;}}
-  else{let q=c,n=c;for(let s=0;s<(m.z==='cata'?1:7);s++){let b=-1,bd=m.flow[q];if(bd<0)break;for(let d=0;d<8;d++)if(N.e[q]>>d&1){const e=q+N.D[d][0]+N.D[d][1]*nx;if(m.flow[e]>=0&&m.flow[e]<bd){bd=m.flow[e];b=e;}}if(b<0)break;if(s&&!N.clear(m.pos.x,m.pos.z,XF+N.X(b%nx),N.Z(Math.floor(b/nx))))break;n=b;q=b;}
+  if(c===t||(!m.maze&&N.clear(m.pos.x,m.pos.z,tx,tz))){gx=tx;gz=tz;if(c===t&&N.free[c]&&m.maze){gx=tx;gz=tz;}}
+  else{let q=c,n=c;for(let s=0;s<(m.maze?1:7);s++){let b=-1,bd=m.flow[q];if(bd<0)break;for(let d=0;d<8;d++)if(N.e[q]>>d&1){const e=q+N.D[d][0]+N.D[d][1]*nx;if(m.flow[e]>=0&&m.flow[e]<bd){bd=m.flow[e];b=e;}}if(b<0)break;if(s&&!N.clear(m.pos.x,m.pos.z,XF+N.X(b%nx),N.Z(Math.floor(b/nx))))break;n=b;q=b;}
     gx=XF+N.X(n%nx);gz=N.Z(Math.floor(n/nx));if(n===c){gx=XF+N.X(c%nx);gz=N.Z(Math.floor(c/nx));}}
   const dx=gx-m.pos.x,dz=gz-m.pos.z,l=Math.hypot(dx,dz),s=Math.min(sp*dt,l);if(l>0.01){m.pos.x+=dx/l*s;m.pos.z+=dz/l*s;const w=Math.atan2(dx,dz)-m.yaw;m.yaw+=Math.atan2(Math.sin(w),Math.cos(w))*Math.min(1,dt*9);}
   if(m.z==='desert')for(const q of RSKY.cacti){const a=m.pos.x-XF-q[0],b=m.pos.z-q[1],d=Math.hypot(a,b),r=q[2]+0.5;if(d<r&&d>0.01){m.pos.x+=a/d*(r-d);m.pos.z+=b/d*(r-d);}}
@@ -7687,8 +7882,8 @@ function rmMove(m,tx,tz,sp,dt){ // one step along the shortest way there
 }
 function rmThink(m,all,dt){ // the host's game decides, everyone sees the same
   const far=q=>Math.hypot(q.x-m.pos.x,q.z-m.pos.z);m.leave=Math.max(0,m.leave-dt);if(eating(m.pos)||(m.got&&m.got[1]>netClock))return;
-  const cand=m.leave>0?[]:all.filter(q=>q.zone===m.z&&!q.safe&&!(m.i===3&&cI(q.x)>=37&&Math.abs(cK(q.z)-KE)<=1)&&!(m.i===1&&Math.hypot(q.x-XF-MOUTH[0],q.z-MOUTH[1])<17)); /* just inside the catacombs, and by the cave, they leave you be */ let prey=cand.find(q=>q.id===m.prey);
-  const sees=q=>{const d=far(q);if(d>m.see)return false;if(m.z==='desert'||m.z==='cata')return true;return d<9||m.nav.clear(m.pos.x,m.pos.z,q.x,q.z);};
+  const cand=m.leave>0?[]:all.filter(q=>q.zone===m.z&&!q.safe&&!(m.i===3&&cI(q.x)>=37&&Math.abs(cK(q.z)-KE)<=1)&&!(m.i===4&&swI(q.x)<=3&&Math.abs(swK(q.z)-SwK)<=1)&&!(m.i===1&&Math.hypot(q.x-XF-MOUTH[0],q.z-MOUTH[1])<17)); /* just inside the catacombs, and by the cave, they leave you be */ let prey=cand.find(q=>q.id===m.prey);
+  const sees=q=>{const d=far(q);if(d>m.see)return false;if(m.z==='desert'||m.maze)return true;return d<9||m.nav.clear(m.pos.x,m.pos.z,q.x,q.z);};
   if(prey){if(sees(prey))m.lost=0;else m.lost+=dt;if(m.lost>7||far(prey)>m.see*1.7)prey=null;}
   if(!prey){prey=cand.filter(sees).sort((a,b)=>far(a)-far(b))[0];if(prey)m.lost=0;}
   m.chase=!!prey;m.prey=prey?prey.id:'';
@@ -7696,6 +7891,7 @@ function rmThink(m,all,dt){ // the host's game decides, everyone sees the same
   else{if(!m.goal||far(m.goal)<m.nav.cs*0.8||(m.gT-=dt)<0){let c=m.nav.any();if(m.leave>0)for(let i=0;i<9;i++){const d=m.nav.any(),f=e=>Math.hypot(XF+m.nav.X(e%m.nav.nx)-m.pos.x,m.nav.Z(Math.floor(e/m.nav.nx))-m.pos.z);if(f(d)>f(c))c=d;}m.goal={x:XF+m.nav.X(c%m.nav.nx),z:m.nav.Z(Math.floor(c/m.nav.nx))};m.gT=25;}
     rmMove(m,m.goal.x,m.goal.z,m.leave>0?5.5:m.stroll,dt);}
   m.pos.y=rmFloor(m);
+  if(m.z==='sewer'){m.sT-=dt;if(prey&&far(prey)<3.4)m.surf=0;else if(m.sT<0){m.sT=2+Math.random()*3.4;const q=Math.random();m.surf=q<0.26?0:q<0.52?1:2;}}
   if(m.z==='lab'){ // floor, wall or ceiling: never in a doorway, and down on the floor when it is about to grab you
     m.sT-=dt;const u=m.pos.x-XF,z=m.pos.z,atDoor=LABD.some(d=>Math.hypot(d.x-u,d.z-z)<(d.free?1.3:1.9));
     if(atDoor||(prey&&far(prey)<3.6))m.surf=0;else if(m.sT<0){m.sT=1.6+Math.random()*2.6;m.surf=Math.random()<0.2?0:Math.random()<0.45?1:2;}}
@@ -7705,8 +7901,11 @@ function rmPlace(m,dt,snap){ // where it is really drawn: for the climber that c
   rA.copy(m.pos);rN.set(0,1,0);rC.set(Math.sin(m.yaw),0,Math.cos(m.yaw));
   if(m.z==='lab'){const u=m.pos.x-XF,z=m.pos.z,r=labRoomAt(u,z);if(r&&m.surf){const D=[[u-r.x0,1,0,0],[r.x1-u,-1,0,0],[z-r.z0,0,1,0],[r.z1-z,0,-1,0]].sort((a,b)=>a[0]-b[0])[0];
       if(m.surf===1&&D[0]<4.5){rN.set(D[1],0,D[2]);rA.x-=D[1]*(D[0]-0.14);rA.z-=D[2]*(D[0]-0.14);rA.y=Math.min(1.75,r.h*0.5);}else{rN.set(0,-1,0);rA.y=r.h-0.03;}}}
+  if(m.z==='sewer'&&m.surf&&m.pos.x-XF>SwX0){const i=swI(m.pos.x),k=swK(m.pos.z),cx=XF+SwX0+(i+0.5)*SwC,cz=SwZ0+(k+0.5)*SwC,D=[[1,0],[-1,0],[0,1],[0,-1]].filter(([a,b])=>!swAt(i+a,k+b)&&Math.abs(a*rC.x+b*rC.z)<0.5);
+    if(m.surf===1&&D.length){const [a,b]=D.find(q=>q[0]===m.side0&&q[1]===m.side1)||D[0];m.side0=a;m.side1=b;rN.set(-a,0.12,-b).normalize();if(a)rA.x=cx+a*(SwC/2-0.06);else rA.z=cz+b*(SwC/2-0.06);rA.y=SwY+1.15;}
+    else{rN.set(0,-1,0);rA.y=SwY+2.70;}}
   rC.addScaledVector(rN,-rC.dot(rN));if(rC.lengthSq()<0.05)rC.set(0,1,0).addScaledVector(rN,-rN.y);rC.normalize();rB.crossVectors(rN,rC).normalize();rMx.makeBasis(rB,rN,rC);rQ.setFromRotationMatrix(rMx);
-  const k=snap?1:1-Math.exp(-dt*(m.z==='lab'?9:14));m.vp.lerp(rA,k);m.vq.slerp(rQ,k);m.g.position.copy(m.vp);m.g.quaternion.copy(m.vq);
+  const k=snap?1:1-Math.exp(-dt*(m.z==='lab'||m.z==='sewer'?9:14));m.vp.lerp(rA,k);m.vq.slerp(rQ,k);m.g.position.copy(m.vp);m.g.quaternion.copy(m.vq);
 }
 function rmPose(m,time,run,big=1){
   const w=m.walk,s=Math.sin(w),c=Math.cos(w),b=m.body;
@@ -7714,22 +7913,28 @@ function rmPose(m,time,run,big=1){
     for(const l of m.legs){const q=w*0.62+l.ph,st=run?0.62:0.36,up=Math.max(0,Math.cos(q));rA.copy(l.rest);rA.z+=Math.sin(q)*st;rA.y+=up*(run?0.42:0.25);rB.copy(l.hip);rC.copy(rA).add(rB).multiplyScalar(0.5);rC.y+=1.0+up*0.15;rC.x+=Math.sign(l.rest.x)*0.18;rSpan(l.a,rB,rC);rSpan(l.b,rC,rA);l.k.position.copy(rC);l.f.position.copy(rA);}}
   else if(m.i===1){const k=run?0.75:0.42;b.position.y=1.72+Math.abs(c)*0.07;b.rotation.set(run?0.24:0.1,s*0.1,s*0.05);m.head.rotation.set(-0.15+(run?-0.1:0),Math.sin(time*0.8)*0.16,Math.sin(time*1.7)*0.09);m.hips.forEach((h,i)=>{const q=i?s:-s,r=i?c:-c;h.s.rotation.x=-q*k;h.f.rotation.x=Math.max(0,r)*k*1.25+0.05;});m.arms.forEach((a,i)=>{const q=i?-s:s;a.s.rotation.set(run?-0.75-q*0.55:-q*0.4,0,a.e*(0.16+Math.abs(c)*0.05));a.f.rotation.x=run?-0.75-Math.abs(q)*0.2:-0.22;});}
   else if(m.i===2){const k=run?0.62:0.36;b.position.y=1.35+Math.abs(s)*0.10;b.rotation.set(0.12+0.08*c,s*0.12,s*0.09);m.head.rotation.set(-0.12+Math.sin(time*1.1)*0.05,Math.sin(time*0.7)*0.16,Math.sin(time*2.3)*0.07+(Math.random()<0.03?(Math.random()-0.5)*0.4:0));m.arms.forEach((a,i)=>{const q=i?s:-s,r=i?c:-c;a.s.rotation.set(-q*k-Math.max(0,r)*0.4,0,a.e*Math.max(0,r)*0.12);a.f.rotation.set(q*k*0.55-Math.max(0,r)*0.35+0.1,0,0);});}
+  else if(m.i===4){const k=run?0.72:0.38,q2=Math.sin(w+1.1),c2=Math.cos(w+1.1);b.position.y=0.95+Math.abs(s)*0.05;b.rotation.set(0.05*c*(run?1.6:1),s*0.09,s*0.05);m.head.rotation.set((run?-0.1:0.12)+Math.sin(time*1.4)*0.06-0.05*c,Math.sin(time*0.8)*0.2*(run?0.3:1),Math.sin(time*1.9)*0.08+(Math.random()<0.05?(Math.random()-0.5)*0.6:0));
+    m.arms.forEach((a,i)=>{const q=i?s:-s,r=i?c:-c;a.s.rotation.set(-q*k,0,a.e*Math.max(0,r)*0.1);a.f.rotation.set(-Math.max(0,r)*k*0.9+q*k*0.35,0,0);});m.hips.forEach((h,i)=>{const q=i?-q2:q2,r=i?-c2:c2;h.s.rotation.set(-q*k*0.85,0,0);h.f.rotation.set(Math.max(0,r)*k*0.9+q*k*0.3,0,0);});}
   else{const k=run?0.62:0.36;b.position.y=1.0+Math.abs(c)*0.03;b.rotation.set(0.06,s*0.08,0);m.head.rotation.set(0,Math.sin(time*0.6)*0.05,Math.sin(time*1.1)*0.07);m.hips.forEach((h,i)=>{const q=i?s:-s,r=i?c:-c;h.s.rotation.x=-q*k;h.f.rotation.x=Math.max(0,r)*k*1.2;});m.arms.forEach((a,i)=>{const q=i?-s:s;a.s.rotation.set(-q*k*0.7-(run?0.15:0),0,a.e*0.16);a.f.rotation.x=-0.35-Math.max(0,q)*0.3;});m.tail.forEach((t,i)=>t.rotation.set(i?-0.12+0.02*i:-0.55,Math.sin(time*2.6-i*0.6)*0.22,0));}
 }
 const rSpan=(o,a,b)=>{const d=rN.copy(b).sub(a),l=d.length()||0.01;o.position.copy(a);o.scale.set(1,l,1);o.quaternion.setFromUnitVectors(UP,d.divideScalar(l));};
-const rRoar=(m)=>{if(!ac)return;const o=out3d(m.vp),T=[()=>{tone(o,'sawtooth',900,240,0.9,0.4);tone(o,'square',1330,310,0.8,0.16);hiss(o,'bandpass',2600,0.9,0.7);},()=>{tone(o,'sawtooth',120,38,1.5,0.7);hiss(o,'lowpass',420,1.4,0.9);tone(o,'square',74,30,1.4,0.3);},()=>{tone(o,'sawtooth',210,52,1.4,0.6);tone(o,'triangle',1500,420,1.2,0.22);hiss(o,'bandpass',900,1.3,0.9);},()=>{tone(o,'sawtooth',160,95,1.1,0.5);tone(o,'sawtooth',167,99,1.1,0.45);hiss(o,'lowpass',700,1,0.5);}];T[m.i]();};
+const rRoar=(m)=>{if(!ac)return;const o=out3d(m.vp),T=[()=>{tone(o,'sawtooth',900,240,0.9,0.4);tone(o,'square',1330,310,0.8,0.16);hiss(o,'bandpass',2600,0.9,0.7);},()=>{tone(o,'sawtooth',120,38,1.5,0.7);hiss(o,'lowpass',420,1.4,0.9);tone(o,'square',74,30,1.4,0.3);},()=>{tone(o,'sawtooth',210,52,1.4,0.6);tone(o,'triangle',1500,420,1.2,0.22);hiss(o,'bandpass',900,1.3,0.9);},()=>{tone(o,'sawtooth',160,95,1.1,0.5);tone(o,'sawtooth',167,99,1.1,0.45);hiss(o,'lowpass',700,1,0.5);},()=>{tone(o,'sawtooth',310,70,1.3,0.5);tone(o,'sawtooth',327,61,1.3,0.4);tone(o,'triangle',1100,260,0.8,0.2);hiss(o,'bandpass',620,1.5,1);hiss(o,'highpass',2600,0.5,0.4);}];T[m.i]();};
 function rSound(z){ // a quiet sound that never stops: a hum, the wind, dripping dark
   if(!ac||RO.sndZ===z)return;RO.sndZ=z;if(RO.snd){const s=RO.snd;s.g.gain.setTargetAtTime(0,ac.currentTime,0.4);window.setTimeout(()=>{try{s.n.forEach(n=>n.stop());}catch(e){}},2500);RO.snd=null;}if(!z)return;
   if(!RO.buf){const n=ac.sampleRate*6,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);let l=0;for(let i=0;i<n;i++){l=l*0.985+(Math.random()*2-1)*0.12;d[i]=l;}for(let i=0;i<6000;i++){const k=i/6000;d[i]=d[i]*k+d[n-6000+i]*(1-k);}RO.buf=b;}
-  const g=ac.createGain(),f=ac.createBiquadFilter(),s=ac.createBufferSource(),P={lab:[240,0.35,58,0.018],desert:[520,0.7,0,0],cave:[170,0.6,43,0.02],cata:[120,0.7,37,0.028]}[z],N=[s];s.buffer=RO.buf;s.loop=true;s.loopEnd=(ac.sampleRate*6-6000)/ac.sampleRate;f.type='lowpass';f.frequency.value=P[0];s.connect(f);f.connect(g);g.gain.value=0;g.gain.setTargetAtTime(P[1],ac.currentTime,0.8);g.connect(ac.destination);s.start();
+  const g=ac.createGain(),f=ac.createBiquadFilter(),s=ac.createBufferSource(),P={lab:[240,0.35,58,0.018],desert:[520,0.7,0,0],cave:[170,0.6,43,0.02],cata:[120,0.7,37,0.028],sewer:[340,0.42,52,0.014]}[z],N=[s];s.buffer=RO.buf;s.loop=true;s.loopEnd=(ac.sampleRate*6-6000)/ac.sampleRate;f.type='lowpass';f.frequency.value=P[0];s.connect(f);f.connect(g);g.gain.value=0;g.gain.setTargetAtTime(P[1],ac.currentTime,0.8);g.connect(ac.destination);s.start();
   if(P[2])for(const q of [1,2.01]){const o=ac.createOscillator(),h=ac.createGain();o.frequency.value=P[2]*q;h.gain.value=P[3]/P[1]*(q>1?0.5:1);o.connect(h);h.connect(g);o.start();N.push(o);}
   if(z==='lab')for(const [q,v,l,t] of [[41.2,0.30,0.07,'sawtooth'],[43.65,0.26,0.05,'sawtooth'],[82.4,0.12,0.09,'triangle'],[87.3,0.11,0.061,'triangle'],[233.1,0.022,0.043,'sine'],[246.9,0.02,0.037,'sine'],[349.2,0.012,0.029,'sine']]){ // low notes that clash and swell, over and over, for as long as you are in there
     const o=ac.createOscillator(),h=ac.createGain(),w=ac.createOscillator(),d=ac.createGain(),lp=ac.createBiquadFilter();o.type=t;o.frequency.value=q;lp.type='lowpass';lp.frequency.value=t==='sawtooth'?210:900;h.gain.value=v*0.55;w.frequency.value=l;d.gain.value=v*0.45;w.connect(d);d.connect(h.gain);o.connect(lp);lp.connect(h);h.connect(g);o.start();w.start();N.push(o,w);}
   RO.snd={g,n:N};
 }
 const labRects=[...LABR.map(r=>[XF+r.x0+0.4,XF+r.x1-0.4,r.z0+0.4,r.z1-0.4]),...LABD.map(d=>d.ax==='x'?[XF+d.x-d.w+0.3,XF+d.x+d.w-0.3,d.z-0.8,d.z+0.8]:[XF+d.x-0.8,XF+d.x+0.8,d.z-d.w+0.3,d.z+d.w-0.3])];
-const roamRects=[...ARCHES[4].hold,...labRects,[XF-126,XF+126,-203,71.3]];
+const roamRects=[...ARCHES[4].hold,...labRects,[XF+61,XF+72.4,SwZC-0.5,SwZC+0.5],[XF-126,XF+126,-203,71.3]];
+function mazeHold(x,z,at,i,k,X0,Z0,S,open){ // inside one square of a maze, clear of its walls and corners
+  const m=0.36;let a=x,b=z;if(!at(i-1,k))a=Math.max(a,X0+m);if(!at(i+1,k)&&!open)a=Math.min(a,X0+S-m);if(!at(i,k-1))b=Math.max(b,Z0+m);if(!at(i,k+1))b=Math.min(b,Z0+S-m);
+  for(const e of [0,1])for(const f of [0,1])if(!at(i+(e?1:-1),k+(f?1:-1))){const cx=X0+e*S,cz=Z0+f*S,d=Math.hypot(a-cx,b-cz);if(d<m&&d>0.001){a=cx+(a-cx)/d*m;b=cz+(b-cz)/d*m;}}return a!==x||b!==z?[a,b]:null;}
 function roamHold(x,y,z){ // where your body may be
+  if(x-XF>71.98&&z>71){const i=swI(x),k=swK(z);if(!swAt(i,k)||i<0)return [NaN,0];return mazeHold(x,z,swAt,i,k,XF+SwX0+i*SwC,SwZ0+k*SwC,SwC);}
   if(y>-7&&!(inHoleF(x-XF,z))){const q=holdIn(roamRects,x,z);return q.d>0?[q.x,q.z]:null;}
   if(x-XF<-37.5){const i=cI(x),k=cK(z);if(!cAt(i,k))return [NaN,0];const m=0.36,X0=XF+CX0+i*CC,Z0=CZ0+k*CC;let a=x,b=z;if(!cAt(i-1,k))a=Math.max(a,X0+m);if(!cAt(i+1,k)&&i!==CN-1)a=Math.min(a,X0+CC-m);if(!cAt(i,k-1))b=Math.max(b,Z0+m);if(!cAt(i,k+1))b=Math.min(b,Z0+CC-m);
     for(const e of [0,1])for(const f of [0,1])if(!cAt(i+(e?1:-1),k+(f?1:-1))){const cx=X0+e*CC,cz=Z0+f*CC,d=Math.hypot(a-cx,b-cz);if(d<m&&d>0.001){a=cx+(a-cx)/d*m;b=cz+(b-cz)/d*m;}}return a!==x||b!==z?[a,b]:null;}
@@ -7743,7 +7948,7 @@ function rClip(k){ // the player's own sounds, unpacked the first time they are 
   const q=RSND[k]||(RSND[k]={buf:null,asked:false});if(!q.asked&&ac){q.asked=true;const raw=atob({shriek:LSHRIEK,voice:LVOICE,whisper:LWHISPER,bite:LBITE}[k]),b=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)b[i]=raw.charCodeAt(i);ac.decodeAudioData(b.buffer,d=>{q.buf=d;},()=>{});}return q.buf;}
 function rOnce(k,at,vol,from=0,len=0,far=2){const b=rClip(k);if(!b)return false;const s=ac.createBufferSource(),g=ac.createGain(),p=ac.createPanner();s.buffer=b;g.gain.value=vol;p.panningModel='HRTF';p.distanceModel='inverse';p.refDistance=far;p.rolloffFactor=1;place(p,at);s.connect(g);g.connect(p);p.connect(ac.destination);if(len){g.gain.setValueAtTime(vol,ac.currentTime+len-0.4);g.gain.linearRampToValueAtTime(0.0001,ac.currentTime+len);s.start(0,from,len);}else s.start(0,from);s.onended=()=>p.disconnect();return true;}
 // on repeat while it is chasing you and close: the lab monster shrieks within 8 metres, the ones in the caves and catacombs speak within 10
-const CLOSE=[['shriek',8,0.2,LSK.end],null,['voice',10,0.2,9.70005],['voice',10,0.2,9.70005]];
+const CLOSE=[['shriek',8,0.2,LSK.end],null,['voice',10,0.2,9.70005],['voice',10,0.2,9.70005],['voice',10,0.2,9.70005]];
 function labShriek(here,i=0){
   if(!ac)return;const c=CLOSE[i],m=RM_[i];if(here&&c)rClip(c[0]);
   const d=c?Math.hypot(m.pos.x-eye.x,m.pos.z-eye.z):99,on=here&&c&&RO.kill<0&&m.chase&&m.prey===myId&&d<c[1]+(LSK.src?0.5:0);
@@ -7762,7 +7967,7 @@ function roamSay(zone,dt){
   const two=Math.random()<0.5;if(zone==='cata'?rOnce(k,at,0.95):rOnce(k,at,1,two?0:3.950,two?3.950:5.750,7)){RSAY.n++;RSAY.t=zone==='cata'?22+Math.random()*30:30+Math.random()*40;}else RSAY.t=1;
 }
 const rEnv=(c,d,h,i,g)=>{scene.fog.color.setHex(c);scene.fog.density=d;scene.background.setHex(c);hemi.color.setHex(h);hemi.groundColor.setHex(g);hemi.intensity=i;moon.intensity=0;};
-function roamHear(d){if(Array.isArray(d.m)&&d.m.length===4&&d.m.every(fin))RM_.forEach((m,i)=>{m.net=d.m[i];m.netPrey=String((d.y||[])[i]||'');m.netGot=String((d.x||[])[i]||'');});}
+function roamHear(d){if(Array.isArray(d.m)&&(d.m.length===4||d.m.length===5)&&d.m.every(fin))RM_.forEach((m,i)=>{m.net=d.m[i];m.netPrey=String((d.y||[])[i]||'');m.netGot=String((d.x||[])[i]||'');});}
 function roamLeave(){labShriek(false);RSAY.zone='';const k=RO.keep;RO.was=false;RO.zone='';rSound('');for(const q in RZ)RZ[q].visible=false;RSKY.g.visible=RSKY.near.visible=false;for(const m of RM_)m.g.visible=false;if(k){hemi.color.setHex(k[0]);hemi.groundColor.setHex(k[1]);moon.intensity=k[2];hemi.intensity=k[3];}scene.fog.density=0.038;scene.fog.color.setHex(fogColor);scene.background.setHex(fogColor);RO.kill=-1;RO.grace=6;}
 function roamTick(dt,time){
   const p=rig.position,vr=renderer.xr.isPresenting,o=vr?head:{x:0,z:0};let x=p.x+o.x,z=p.z+o.z;
@@ -7770,7 +7975,7 @@ function roamTick(dt,time){
   // ---- the monsters: whoever holds the room moves them for everybody ----
   const others=[];for(const [id,f] of friends){const q=f.target&&f.target.p;if(q&&inRoam(q[0])){const y=q[1]-0.63;others.push({id,x:q[0],y,z:q[2],zone:rzone(q[0],y,q[2]),safe:!!f.target.g||f.eatAt!==undefined});}}
   if(here)RO.grace-=dt;const me_=here?{id:myId,x,y:p.y,z,zone,safe:shielded()||RO.grace>0||RO.kill>=0}:null;
-  const catch_=(m,q)=>q.zone===m.z&&Math.hypot(q.x-m.pos.x,q.z-m.pos.z)<(m.i===1||m.i===2?1.55:1.2)&&Math.abs(q.y-m.pos.y)<2.6;
+  const catch_=(m,q)=>q.zone===m.z&&Math.hypot(q.x-m.pos.x,q.z-m.pos.z)<(m.i===1||m.i===2?1.55:m.i===4?1.3:1.2)&&Math.abs(q.y-m.pos.y)<2.6;
   if(leader()){
     if(here||others.length){
       for(const q of others)if(!RO.known.has(q.id)){RO.known.add(q.id);RO.immune.set(q.id,netClock+6);}
@@ -7783,11 +7988,11 @@ function roamTick(dt,time){
   if(!RO.was){RO.was=true;RO.keep=[hemi.color.getHex(),hemi.groundColor.getHex(),moon.intensity,hemi.intensity];RO.grace=6;for(const m of RM_)rmPlace(m,0,true);}
   if(zone!==RO.zone){RO.zone=zone;rSound(zone);if(RO.grace<3)RO.grace=3;}
   if(!RO.sndZ)rSound(zone);
-  if(!MODS.clip&&z>195&&wayTick(holdIn(roamRects,x,z),x,z)){roamLeave();lobbyTick();return;} // back along the corridor to the spawn room
+  if(!MODS.clip&&z>195&&zone==='lab'&&wayTick(holdIn(roamRects,x,z),x,z)){roamLeave();lobbyTick();return;} // back along the corridor to the spawn room
   // ---- hold you in ----
-  if(MODS.clip){p.x=rcl(p.x,XF-165,XF+126);}else{
-    let h=roamHold(x,p.y,z);if(h&&isNaN(h[0])){h=roamHold(drawn.x+o.x,p.y,drawn.z+o.z);if(h&&isNaN(h[0])){roamSpawn('cata');return;}h=h||[drawn.x+o.x,drawn.z+o.z];vel.x=vel.z=0;}if(h){p.x=h[0]-o.x;p.z=h[1]-o.z;x=h[0];z=h[1];}
-    let top=99;if(zone==='lab'){const r=labRoomAt(x-XF,z);top=(r?r.h:3)-0.95;}else if(zone==='cata')top=CAVEY+1.75;else if((zone==='cave'||inHoleF(x-XF,z))&&p.y<-1){let n=0;while(n++<8&&caveAt(x,p.y+1,z)<0.25&&p.y>roamFloor(x,z,p.y)+0.02){p.y-=0.12;vel.y=Math.min(0,vel.y);}}
+  if(MODS.clip){p.x=rcl(p.x,XF-165,XF+199);}else{
+    let h=roamHold(x,p.y,z);if(h&&isNaN(h[0])){h=roamHold(drawn.x+o.x,p.y,drawn.z+o.z);if(h&&isNaN(h[0])){roamSpawn(zone==='sewer'?'sewer':'cata');return;}h=h||[drawn.x+o.x,drawn.z+o.z];vel.x=vel.z=0;}if(h){p.x=h[0]-o.x;p.z=h[1]-o.z;x=h[0];z=h[1];}
+    let top=99;if(zone==='lab'){const r=labRoomAt(x-XF,z);top=(r?r.h:3)-0.95;}else if(zone==='cata')top=CAVEY+1.75;else if(zone==='sewer')top=swFloor(x-XF)+(x-XF<72?1.15:1.8);else if((zone==='cave'||inHoleF(x-XF,z))&&p.y<-1){let n=0;while(n++<8&&caveAt(x,p.y+1,z)<0.25&&p.y>roamFloor(x,z,p.y)+0.02){p.y-=0.12;vel.y=Math.min(0,vel.y);}}
     if(p.y>top){p.y=top;vel.y=Math.min(0,vel.y);}}
   // ---- doors ----
   const D=RO_DOORS.list,near=[[x,z],...others.map(q=>[q.x,q.z]),...(RM_[0].surf===0?[[RM_[0].pos.x,RM_[0].pos.z]]:[])];let dirty=false;
@@ -7795,27 +8000,29 @@ function roamTick(dt,time){
     if(d.open!==want){d.open=want?Math.min(1,d.open+dt*3.6):Math.max(0,d.open-dt*2.4);const e=d.open*d.open*(3-2*d.open)*0.93;d.half.forEach((h,i)=>{const s=i?1:-1;if(d.ax==='x')h.position.x=d.x+s*(0.5+e);else h.position.z=d.z+s*(0.5+e);h.updateMatrix();RO_DOORS.im.setMatrixAt(d.n*2+i,h.matrix);});dirty=true;}}
   if(dirty)RO_DOORS.im.instanceMatrix.needsUpdate=true;
   // ---- light and what is drawn ----
-  const exit=D[D.length-1].open>0.02,u=x-XF,deep=rsm(-3,-12,p.y),lab=z>71||(z>38&&exit),des=zone==='desert'||(zone==='lab'&&z<84&&exit)||(zone==='cave'&&p.y>-9);
+  const exit=D[D.length-1].open>0.02,u=x-XF,deep=rsm(-3,-12,p.y),sew=zone==='sewer',lab=sew?u<80&&Math.abs(z-SwZC)<5:z>71||(z>38&&exit),des=zone==='desert'||(zone==='lab'&&z<84&&exit)||(zone==='cave'&&p.y>-9);
+  RZ.sewer.visible=sew||(zone==='lab'&&u>-12&&z>140&&z<160);if(RZ.sewer.visible){for(const c of sewChunks)c.o.visible=c.x<SwX0?u<78:Math.abs(c.x-u)<31&&Math.abs(c.z-z)<31&&(sew||c.x<92);SEW.water[0].offset.x=-time*0.11%1;SEW.water[1].offset.x=time*0.9%1;
+    if(sew&&ac&&(SEW.t-=dt)<0){SEW.t=0.5+Math.random()*2.6;const a=Math.random()*6.3,d=2+Math.random()*9,s=out3d({x:x+Math.sin(a)*d,y:p.y+0.4,z:z+Math.cos(a)*d}),f=700+Math.random()*900;tone(s,'sine',f*1.7,f,0.07,0.16);tone(s,'sine',f*0.8,f*1.3,0.05,0.08,0.05);}}
   RZ.lab.visible=lab;RZ.desert.visible=des;RSKY.g.visible=des;RSKY.near.visible=des||(zone==='cave'&&p.y>-19);RZ.cave.visible=(zone==='cave'&&u>-37.4)||(zone==='cata'&&u>-56)||(zone==='desert'&&Math.hypot(u-MOUTH[0],z-MOUTH[1])<48);RZ.cata.visible=(zone==='cata')||(zone==='cave'&&u<-12);
   if(RZ.cata.visible)for(const c of cataChunks)c.o.visible=(Math.abs(c.x-u)<34&&Math.abs(c.z-z)<34)||(Math.abs(z+125)<5&&Math.abs(c.z+125)<9&&Math.abs(c.x-u)<62);
   RSKY.g.position.set(x,Math.max(-6,Math.min(0,p.y)),z);RSKY.py.position.set(-0.18*u,0,-0.18*(z+70));
-  if(zone==='lab')rEnv(z<84&&exit?0x160d0a:0x060908,0.017,0xa8c8b8,0.42,0x26302a);else if(zone==='cata')rEnv(0x000000,0.06,0x20140e,0.05,0x000000);else if(zone==='cave')rEnv(0x05030a,0.012+0.004*deep,0x8a70c0,0.24,0x20140c);else rEnv(0x4a2a1f,0.0055,0xd09a80,0.62,0x5a3424);
+  if(zone==='lab')rEnv(z<84&&exit?0x160d0a:0x060908,0.017,0xa8c8b8,0.42,0x26302a);else if(sew)rEnv(0x030604,0.05,0x7f9c88,0.2,0x1c2418);else if(zone==='cata')rEnv(0x000000,0.06,0x20140e,0.05,0x000000);else if(zone==='cave')rEnv(0x05030a,0.012+0.004*deep,0x8a70c0,0.24,0x20140c);else rEnv(0x4a2a1f,0.0055,0xd09a80,0.62,0x5a3424);
   // two kinds of failing tube: long dim spells with short slow surges, never a strobe
   const fk=(s)=>{const a=rnoise(time*0.9+s,s,1)+0.55*rnoise(time*2.3+s,3,s);return rcl(0.45+a*1.35,0.05,1);};RFK.value.set(fk(3),fk(40));
   const G=RZ.lab.userData,seeT=(lab&&u>16&&z>116.4&&z<145.6)||(D[4].open>0.01&&z>144)||(D[8].open>0.01&&z>111&&z<117.5);for(const s of RO_TUBES)if(s.g)s.g.visible=seeT;if(seeT){G.glass.uniforms.t.value=time;for(const s of RO_TUBES)if(s.g){s.g.position.y=s.y+Math.sin(time*0.55+s.x)*0.09;s.g.rotation.y=s.ry+Math.sin(time*0.23+s.z+s.x)*0.55;s.g.rotation.z=Math.sin(time*0.37+s.x*2)*0.05;}}
   fireflies.visible=false;
   // ---- the monsters you can see ----
   for(const m of RM_){const mine=RO.kill>=0&&RO.killer===m.i;m.g.visible=mine||m.z===zone||(m.z==='lab'&&lab&&zone==='desert')||(m.z==='desert'&&des&&zone==='lab')||(m.z==='cata'&&RZ.cata.visible&&u<-20)||(m.z==='cave'&&zone==='cata'&&u>-52);if(!m.g.visible||mine)continue;
-    const ox=m.vp.x,oy=m.vp.y,oz=m.vp.z;rmPlace(m,dt,m.vp.distanceTo(m.pos)>14);const mv=Math.min(1,Math.hypot(m.vp.x-ox,m.vp.y-oy,m.vp.z-oz));m.walk+=mv*[2.6,1.75,1.9,2.6][m.i];rmPose(m,time,m.chase);
+    const ox=m.vp.x,oy=m.vp.y,oz=m.vp.z;rmPlace(m,dt,m.vp.distanceTo(m.pos)>14);const mv=Math.min(1,Math.hypot(m.vp.x-ox,m.vp.y-oy,m.vp.z-oz));m.walk+=mv*[2.6,1.75,1.9,2.6,3.1][m.i];rmPose(m,time,m.chase);
     if(m.chase&&!m.wasC&&m.z===zone)rRoar(m);m.wasC=m.chase;m.cry-=dt;const d=Math.hypot(m.pos.x-x,m.pos.z-z);if(m.z===zone&&d<26&&m.cry<0&&!(m.i===LSK.i&&LSK.src)){growl(m.vp,m.chase?1:0.6,m.chase?0.7:0.9);m.cry=m.chase?1.3+Math.random():3+Math.random()*4;}
-    if((m.stp=(m.stp||0)+mv)>[0.8,1.6,1.4,1.1][m.i]&&d<30&&ac){m.stp=0;const s=out3d(m.vp);if(m.i===0)hiss(s,'highpass',2400,0.05,0.4);else{tone(s,'sine',m.i===3?130:80,38,0.16,m.i===3?0.4:0.8);hiss(s,'lowpass',500,0.12,0.5);}}
-    if(RO.kill<0&&me_&&!me_.safe&&zone===m.z&&((m.netGot===myId&&!leader())||((m.leave||0)<=0&&catch_(m,{...me_,x,y:p.y,z})&&(m.i||m.surf===0||m.vp.distanceTo(p)<1.8)))){RO.kill=0;RO.killer=m.i;RO.hold.copy(p);RO.at=m.pos.clone();walking=false;scream();if(leader()){m.leave=9;m.goal=null;m.chase=false;m.prey='';}}}
-  labShriek(true,['lab','desert','cave','cata'].indexOf(zone));roamSay(zone,dt);if(zone==='cata')trackTick(true,x,z,time,RM_[3].pos,RO.kill<0);
+    if((m.stp=(m.stp||0)+mv)>[0.8,1.6,1.4,1.1,0.75][m.i]&&d<30&&ac){m.stp=0;const s=out3d(m.vp);if(m.i===0)hiss(s,'highpass',2400,0.05,0.4);else if(m.i===4){hiss(s,'bandpass',900,0.1,0.55);tone(s,'sine',95,45,0.1,0.35);}else{tone(s,'sine',m.i===3?130:80,38,0.16,m.i===3?0.4:0.8);hiss(s,'lowpass',500,0.12,0.5);}}
+    if(RO.kill<0&&me_&&!me_.safe&&zone===m.z&&((m.netGot===myId&&!leader())||((m.leave||0)<=0&&catch_(m,{...me_,x,y:p.y,z})&&((m.i&&m.i!==4)||m.surf===0||m.vp.distanceTo(p)<1.8)))){RO.kill=0;RO.killer=m.i;RO.hold.copy(p);RO.at=m.pos.clone();walking=false;scream();if(leader()){m.leave=9;m.goal=null;m.chase=false;m.prey='';}}}
+  labShriek(true,['lab','desert','cave','cata','sewer'].indexOf(zone));roamSay(zone,dt);if(zone==='cata'||sew)trackTick(true,x,z,time,RM_[sew?4:3].pos,RO.kill<0);
   // ---- caught ----
   if(RO.kill>=0){
     RO.kill+=dt;const t=RO.kill,m=RM_[RO.killer];p.copy(RO.hold);vel.set(0,0,0);walking=false;
     const f=new THREE.Vector3(0,0,-1).transformDirection((vr?renderer.xr.getCamera(camera):camera).matrixWorld);f.y=0;f.normalize();
-    if(t<1.5){const J=scareEat(['drop','slam','rise','stare'][m.i],t),D_=J.d+[0.15,0.25,0.35,0][m.i];m.walk+=dt*14;rmPose(m,time,true);m.body.rotation.set(m.i===1?0.1:0,0,J.roll);if(m.i===1||m.i===3)m.arms.forEach((a,i)=>{a.s.rotation.set(-1.25+Math.sin(t*19+i)*0.12,0,a.e*0.35);a.f.rotation.x=-0.5;});
+    if(t<1.5){const J=scareEat(['drop','slam','rise','stare','rise'][m.i],t),D_=J.d+[0.15,0.25,0.35,0,0.12][m.i];m.walk+=dt*14;rmPose(m,time,true);m.body.rotation.set(m.i===1?0.1:0,0,J.roll);if(m.i===1||m.i===3)m.arms.forEach((a,i)=>{a.s.rotation.set(-1.25+Math.sin(t*19+i)*0.12,0,a.e*0.35);a.f.rotation.x=-0.5;});
       m.g.quaternion.setFromAxisAngle(UP,Math.atan2(-f.x,-f.z));m.g.position.set(0,0,0);m.g.updateMatrixWorld(true);const h=m.head.getWorldPosition(rA);m.g.position.set(eye.x+f.x*D_-f.z*J.dx-h.x,eye.y+0.08+J.dy-h.y,eye.z+f.z*D_+f.x*J.dx-h.z);m.g.visible=!J.gone;}else m.g.visible=false;
     if(t>3){RO.kill=-1;RO.grace=6;roamSpawn('lab');for(const m of RM_)rmPlace(m,0,true);}
   }
@@ -7961,7 +8168,7 @@ await tick(0.9972);
 // the tablet: +z is the side with the screen
 const TABCASE=(()=>{const W=CAM.W,H=CAM.H,L=[[camSlab(W+0.034,H+0.034,0.026,0.026),0x3b1d66,0,0,-0.014]];for(const s of [-1,1])L.push([camSlab(0.026,H*0.72,0.04,0.012),0x1a1424,s*(W/2+0.022),0,-0.012]);L.push([camSlab(0.12,0.05,0.036,0.016),0x1a1424,0,H/2+0.03,-0.014]);for(const s of [-1,1])L.push([camCyl(0.017,0.012),0x0b0812,0,H/2+0.031,-0.014+s*0.02],[new THREE.TorusGeometry(0.0165,0.003,8,24),0xffd93d,0,H/2+0.031,-0.014+s*0.026],[camCyl(0.01,0.004),0x2b5f8f,0,H/2+0.031,-0.014+s*0.026]);return camMesh(L);})();
 function tabletShell(){const g=new THREE.Group(),l=[-1,1].map(s=>{const o=new THREE.Mesh(new THREE.SphereGeometry(0.006,10,8),ledOff);o.position.set(0.042,CAM.H/2+0.031,-0.014+s*0.018);return o;});g.add(new THREE.Mesh(TABCASE,camMat),...l);g.visible=false;g.userData.soft=true;scene.add(g);return {g,l};}
-const TAB=tabletShell(),tabP=panel(CAM.W,CAM.H,1040,720);TAB.g.add(tabP.m);tabP.m.position.z=0.001;
+const TAB=tabletShell(),tabP=panel(CAM.W,CAM.H,1040,720);tabP.tex.generateMipmaps=false;tabP.tex.minFilter=THREE.LinearFilter;TAB.g.add(tabP.m);tabP.m.position.z=0.001;
 TAB.live=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color:0xffffff,fog:false}));TAB.live.position.set((360-520)/1040*CAM.W,(360-345)/1040*CAM.W,0.002);TAB.g.add(TAB.live);
 TAB.dots=hands.map(()=>{const o=new THREE.Mesh(new THREE.RingGeometry(0.007,0.011,24),new THREE.MeshBasicMaterial({color:0xffd93d,transparent:true,opacity:0.9,fog:false,depthTest:false}));o.renderOrder=6;o.visible=false;TAB.g.add(o);return o;});
 const MYCAM=chestCam(me4),cam2=new THREE.PerspectiveCamera(55,9/16,0.03,camera.far);
@@ -8022,7 +8229,7 @@ function camDraw(){
   const s=camSize(),k=Math.min(430/s[0],374/s[1])/1040*CAM.W;TAB.live.scale.set(s[0]*k,s[1]*k,1);
 }
 const camSay=(t,secs=5)=>{CAM.note=t;CAM.noteT=secs;CAM.dirty=true;};
-const camSize=()=>REC.held?[REC.w,REC.h]:(s=>CAM.wide?[s[1],s[0]]:s)(CAM.hd?[720,1280]:[544,960]);
+const camSize=()=>REC.held?[REC.w,REC.h]:(s=>CAM.wide?[s[1],s[0]]:s)(LIVE.on&&!CAM.hd?[432,768]:CAM.hd?[720,1280]:[544,960]);
 function camPress(k){
   const lock=REC.state!=='off'||LIVE.on;let ok=true;const m=CAM.mode;
   if(k==='selfie'||k==='first'||k==='third'){CAM.mode=['selfie','first','third'].indexOf(k);CAM.fresh=true;CAM.stay=null;}
@@ -8111,13 +8318,13 @@ function camTarget(w,h){
   TAB.live.material.map=camRT.texture;TAB.live.material.needsUpdate=true;return camRT;
 }
 function camShoot(rt){
-  const hid=[],hide_=o=>{if(o&&o.visible){o.visible=false;hid.push(o);}},head_=headG.visible,xr=renderer.xr.enabled,was=renderer.getRenderTarget(),mir=[mirror,fitting].map(o=>o&&o.visible);
+  const hid=[],hide_=o=>{if(o&&o.visible){o.visible=false;hid.push(o);}},head_=headG.visible,xr=renderer.xr.enabled,was=renderer.getRenderTarget(),mir=[mirror,fitting].map(o=>o&&o.onBeforeRender);for(const o of [mirror,fitting])if(o)o.onBeforeRender=()=>{}; // mirrors keep the picture they already have
   hide_(TAB.g);hide_(fitSign&&fitSign.m);hide_(modSmall.m);if(CAM.mode===0&&!CAM.out)hide_(MYCAM.c);
   if(!CAM.names){hide_(myBody.plate);for(const f of friends.values())hide_(f.body&&f.body.plate);for(const R of [OWNER,DEV])for(const t of R.tags)hide_(t);}
   headG.visible=CAM.mode!==1&&!(CAM.mode===0&&!CAM.out);
   cam2.fov=CAM.fov[CAM.mode];cam2.aspect=rt.width/rt.height;cam2.near=CAM.mode===1?0.06:0.03;cam2.updateProjectionMatrix();
   renderer.xr.enabled=false;renderer.setRenderTarget(rt);renderer.render(scene,cam2);renderer.setRenderTarget(was);renderer.xr.enabled=xr;
-  headG.visible=head_;for(const o of hid)o.visible=true;[mirror,fitting].forEach((o,i)=>{if(o)o.visible=mir[i];});
+  headG.visible=head_;for(const o of hid)o.visible=true;[mirror,fitting].forEach((o,i)=>{if(o)o.onBeforeRender=mir[i];});CAM.fresh_=true;
 }
 function camPhoto(){CAM.snapT=1;}
 function takePhoto(){
@@ -8221,16 +8428,22 @@ function livePeer(){
   p.on('error',e=>{if(LIVE.peer!==p)return;if(e.type==='peer-unavailable')return;LIVE.why=e.type==='unavailable-id'?'WAIT A MOMENT...':'NO CONNECTION. TRYING AGAIN';CAM.dirty=true;if(!LIVE.watching)again();});
   p.on('disconnected',()=>{if(LIVE.peer===p&&LIVE.on&&!p.destroyed)setTimeout(()=>{if(LIVE.peer===p&&p.disconnected&&!p.destroyed)try{p.reconnect();}catch(e){again();}},2000);});
 }
+// ask for the kind of video the headset's own video chip makes, so the game's processor doesn't have to
+function chipFirst(q){
+  const h=[...q.matchAll(/a=rtpmap:(\d+) H264\/90000/g)].map(m=>m[1]);if(!h.length)return q;
+  const rtx=[...q.matchAll(/a=fmtp:(\d+) apt=(\d+)/g)].filter(m=>h.includes(m[2])).map(m=>m[1]),first=[...h,...rtx];
+  return q.replace(/(m=video \d+ \S+ )([\d ]+)/,(a,b,l)=>{const L=l.trim().split(/ +/);return b+[...first.filter(x=>L.includes(x)),...L.filter(x=>!first.includes(x))].join(' ');});
+}
 function liveCall(p,c){
   liveEndCall();
   const v=new MediaStreamTrackGenerator({kind:'video'});v.contentHint='motion';LIVE.track=v;LIVE.out=v.writable.getWriter();LIVE.busy=false;
   const s=new MediaStream([v]);if(LIVE.sound)for(const t of LIVE.sound.stream.getAudioTracks())s.addTrack(t.clone());
-  const k=LIVE.call=p.call(c.peer,s,{sdpTransform:q=>q.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/g,'$1;stereo=1;maxaveragebitrate=96000')});
+  const k=LIVE.call=p.call(c.peer,s,{sdpTransform:q=>chipFirst(q).replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/g,'$1;stereo=1;maxaveragebitrate=64000')});
   if(!k)return liveGone();
   const pc=k.peerConnection;pc.addEventListener('connectionstatechange',()=>{
     if(LIVE.call!==k)return;
     if(pc.connectionState==='connected'){LIVE.watching=true;CAM.dirty=true;blip(990,0.12,0.12,'sine');
-      for(const n of pc.getSenders())if(n.track&&n.track.kind==='video')try{const o=n.getParameters();o.degradationPreference='maintain-resolution';if(o.encodings&&o.encodings[0]){o.encodings[0].maxBitrate=3e6;o.encodings[0].maxFramerate=30;}n.setParameters(o).catch(()=>{});}catch(e){}}
+      for(const n of pc.getSenders())if(n.track&&n.track.kind==='video')try{const o=n.getParameters();o.degradationPreference='maintain-resolution';if(o.encodings&&o.encodings[0]){o.encodings[0].maxBitrate=1.6e6;o.encodings[0].maxFramerate=24;}n.setParameters(o).catch(()=>{});}catch(e){}}
     if(pc.connectionState==='failed')liveGone();
   });
 }
@@ -8303,10 +8516,11 @@ function camTick(dt){
   if(need){
     camAim(dt);
     if(CAM.snapT){CAM.snapT=0;takePhoto();}
+    const packed=CAM.pack;if(packed){CAM.pack=0;if(on)recFrame();} // the packing is done a frame later, so no single frame has to do everything
     CAM.draw-=dt;
-    if(CAM.draw<=0){
-      CAM.draw=Math.max(-0.01,CAM.draw)+(REC.state==='on'?1/30:on?1/24:1/20);const [w,h]=camSize(),small=on?1:0.5;
-      camShoot(camTarget(on?w:Math.round((CAM.wide?960:544)*small),on?h:Math.round((CAM.wide?544:960)*small)));if(on)recFrame();
+    if(CAM.draw<=0&&!packed){
+      CAM.draw=Math.max(-0.01,CAM.draw)+(on?[REC.state==='on'?1/24:1/20,1/18,1/15,1/12][CAM.slow||0]:1/15);const [w,h]=camSize(),small=on?1:0.5;
+      camShoot(camTarget(on?w:Math.round((CAM.wide?960:544)*small),on?h:Math.round((CAM.wide?544:960)*small)));if(on)CAM.pack=1;
     }
     if(CAM.out){if(CAM.dirty){CAM.dirty=false;camDraw();}CAM.flash=Math.max(0,CAM.flash-dt);TAB.live.material.color.setScalar(CAM.flash>0?1+CAM.flash*12:1);}
   }else CAM.fresh=true;
@@ -8330,7 +8544,7 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
     camera.getWorldDirection(dir);dir.y=0;dir.normalize();
     const ahead=(walking?1:0)-move.b,strafe=move.r-move.l,step=(rig.position.x<-300&&rig.position.x>-700?7.2:6.5)*dt/(Math.hypot(ahead,strafe)||1);
     rig.position.x+=(dir.x*ahead-dir.z*strafe)*step;
-    rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>4500?215:150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
+    rig.position.z=Math.max(rig.position.x>1200?-280:DEEP,Math.min(rig.position.x>XF+55?240:rig.position.x>4500?215:150,rig.position.z+(dir.z*ahead+dir.x*strafe)*step));
     if(rig.position.x<150&&rig.position.x>-300&&rig.position.y>-10)rig.position.x=Math.max(-76,Math.min(76,rig.position.x));
     if(inside(rig.position))rig.position.x=Math.max(-5.2,Math.min(4.7,rig.position.x));
     else if(rig.position.y>-10)for(const [x,z,,s] of spots){
@@ -8373,18 +8587,19 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
   if(mirror)mirror.visible=rig.position.distanceTo(mirror.position)<6;
   snapTurn();
   drawn.copy(rig.position);
-  if(renderer.xr.isPresenting||warm>0){warm--;camTick(dt);renderer.render(scene,camera);} // nothing is drawn outside VR
+  if(renderer.xr.isPresenting||warm>0){warm--;CAM.fresh_=false;camTick(dt);const au=scene.autoUpdate;if(CAM.fresh_&&!CAM.out)scene.autoUpdate=false;renderer.render(scene,camera);scene.autoUpdate=au;} // where everything is was just worked out for the camera's picture // nothing is drawn outside VR
 });
 // voice needs a yes before you go in, because the box can't be answered inside VR
 const micBtn=document.getElementById('mic');
-micBtn.onclick=async()=>{me.mic=true;me.mv=1;saveMe();await voiceStart();if(voice){const t=micTrack();if(t)t.enabled=true;voiceState='ON';show();micOK=true;micBtn.hidden=true;tell('Voice chat is on.');}else tell('Voice chat is blocked here. You can still play.');};
+micBtn.onclick=async()=>{me.mic=true;me.mv=2;saveMe();await voiceStart();if(voice){const t=micTrack();if(t)t.enabled=true;voiceState='ON';show();micOK=true;micBtn.hidden=true;tell('Voice chat is on.');}else tell('Voice chat is blocked here. You can still play.');};
 await tick(0.998);
 { // ask on this page, before VR opens: the app goes straight in, so this is the only moment the question can be answered
-  if(!document.getElementById('ask').hidden)await Promise.race([MICQ.done,new Promise(r=>setTimeout(r,45000))]); // still waiting for an answer
-  document.getElementById('ask').hidden=true;if(MICQ.answer!==null){me.mic=MICQ.answer;me.mv=1;if(!me.mic)voiceState='OFF';saveMe();show();}
+  if(!document.getElementById('ask').hidden)await Promise.race([MICQ.done,new Promise(r=>setTimeout(r,MICQ.app?12000:60000))]); // still waiting for an answer
+  document.getElementById('ask').hidden=true;if(MICQ.answer===null&&MICQ.waiting)MICQ.done.then(()=>{if(MICQ.answer&&!voice){me.mic=true;me.mv=2;saveMe();voiceAsked=null;voiceStart();}}); // answered late: it still counts
+  if(MICQ.answer!==null){me.mic=MICQ.answer;me.mv=2;if(!me.mic)voiceState='OFF';saveMe();show();}
   let state='prompt';try{state=(await navigator.permissions.query({name:'microphone'})).state;}catch(e){}
-  micOK=state==='granted';
-  if(state!=='granted'&&me.mic!==false&&/Quest|Oculus/i.test(navigator.userAgent)&&navigator.mediaDevices){
+  micOK=state==='granted'||!!MICQ.stream;if(micOK&&me.mic!==false&&navigator.mediaDevices){await Promise.race([voiceStart(),new Promise(r=>setTimeout(r,4000))]);} // taken now, before VR, and kept
+  if(!micOK&&MICQ.answer===null&&!MICQ.waiting&&me.mic!==false&&/Quest|Oculus/i.test(navigator.userAgent)&&navigator.mediaDevices){
     vr.textContent='TAP ALLOW FOR THE MIC';tell('Tap Allow so your friends can hear you.');
     await Promise.race([voiceStart(),new Promise(r=>setTimeout(r,12000))]);micOK=!!voice;tell('');
   }
