@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Monkster Live">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Monkster Live</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#120a20;color:#fff;font-family:-apple-system,system-ui,sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+#set{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:max(24px,env(safe-area-inset-top)) 28px max(24px,env(safe-area-inset-bottom));max-width:480px;margin:auto}
+h1{margin:0 0 6px;font-size:34px;color:#ffc93d}
+label{font-size:17px;font-weight:600;display:flex;flex-direction:column;gap:8px}
+input{font:inherit;font-size:20px;padding:14px;border-radius:12px;border:2px solid #5a3a92;background:#1d1430;color:#fff;width:100%}
+#code{font-size:34px;font-weight:700;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+button{font:inherit;font-size:22px;font-weight:700;padding:18px;border:0;border-radius:14px;background:#ffc93d;color:#241238}
+#say{min-height:1.4em;margin:0;font-size:17px;line-height:1.4;color:#d8c8f5}
+#show{position:fixed;inset:0;background:#000}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+video.wide{object-fit:contain}
+#words{position:absolute;left:20%;right:14px;top:max(13%,calc(env(safe-area-inset-top) + 64px));text-align:right;font-weight:900;font-size:min(6.6vw,34px);line-height:1.12;color:#fff;-webkit-text-stroke:.24em #1b0b33;paint-order:stroke fill;overflow-wrap:anywhere;white-space:pre-line;pointer-events:none}
+#words b{color:#ffc93d}
+#state{position:absolute;left:0;right:0;top:46%;text-align:center;font-size:20px;font-weight:600;padding:0 24px}
+#loud{position:absolute;left:50%;top:55%;transform:translate(-50%,0);white-space:nowrap}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<form id="set" autocomplete="off">
+  <h1>MONKSTER LIVE</h1>
+  <label>Code from your in-game camera<input id="code" maxlength="6" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text"></label>
+  <label>Words in the top right<input id="l1" maxlength="28"></label>
+  <label>Second line<input id="l2" maxlength="40"></label>
+  <button id="go">CONNECT</button>
+  <p id="say" role="status"></p>
+</form>
+<div id="show" hidden><video id="v" playsinline autoplay></video><div id="words"></div><div id="state" role="status"></div><button id="loud" hidden>TAP FOR SOUND</button></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+const $=i=>document.getElementById(i),v=$('v');let on=false,peer=null,conn=null,call=null,timer=0,lock=null,code='',taps=0,waiting=false,step=0;
+const keep=(k,x)=>{try{if(x===undefined)return localStorage.getItem('mkl-'+k);localStorage.setItem('mkl-'+k,x);}catch(e){return null;}};
+$('code').value=keep('code')||'';$('l1').value=keep('l1')??'Monkster on itch.io';$('l2').value=keep('l2')??'code is PARTY';
+$('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');};
+const state=t=>{$('state').textContent=t;$('state').hidden=!t;};
+const awake=async()=>{try{if(!lock||lock.released)lock=await navigator.wakeLock.request('screen');}catch(e){}};
+function play(){const p=v.play();if(p)p.then(()=>{if(!v.muted)$('loud').hidden=true;}).catch(()=>{v.muted=true;$('loud').hidden=false;v.play().catch(()=>{});});}
+function close(){clearTimeout(timer);const p=peer;peer=conn=call=null;if(p)try{p.destroy();}catch(e){}}
+function later(ms){clearTimeout(timer);if(on)timer=setTimeout(join,ms);}
+function join(){
+  close();if(!on)return;step=0;if(!v.srcObject&&!waiting)state('Connecting...');
+  if(typeof Peer==='undefined'){state('No internet. Close this page and open it again.');return;}
+  const p=peer=new Peer(window.PEER_OPTS||{});timer=setTimeout(()=>{if(peer!==p)return;waiting=true;state(step===0?'Can\u2019t reach the internet. Check your Wi-Fi. Trying again...':step===1?'Can\u2019t find your camera. Press LIVE in the game and check the code: '+code:'Found your camera, but the picture can\u2019t get through. Put your phone and Quest on the same Wi-Fi and turn off any VPN. Trying again...');join();},20000);
+  const lost=t=>{if(peer!==p)return;v.srcObject=null;waiting=true;state(t);later(2500);};
+  p.on('open',()=>{if(peer!==p)return;step=1;if(!waiting)state('Looking for your camera...');const c=conn=p.connect('monkster-live-'+code,{reliable:true});c.on('open',()=>{if(peer===p&&step<2){step=2;if(!waiting)state('Found your camera...');}});c.on('close',()=>lost('Waiting for your camera. Press LIVE in the game.'));c.on('error',()=>lost('Connecting again...'));});
+  p.on('call',k=>{if(peer!==p||!conn||k.peer!==conn.peer)return k.close();call=k;step=2;k.answer();
+    k.on('stream',s=>{if(peer!==p)return;clearTimeout(timer);if(v.srcObject!==s){v.srcObject=s;play();}});
+    k.on('close',()=>{if(call===k)lost('Waiting for your camera. Press LIVE in the game.');});
+    k.peerConnection.addEventListener('connectionstatechange',()=>{if(call===k&&k.peerConnection.connectionState==='failed')lost('Connecting again...');});});
+  p.on('error',e=>lost(e.type==='peer-unavailable'?'Can\u2019t find your camera. Press LIVE in the game and check the code: '+code:'Connecting again...'));
+}
+v.onplaying=()=>{waiting=false;state('');};v.onresize=()=>v.classList.toggle('wide',v.videoWidth>v.videoHeight);
+$('loud').onclick=()=>{v.muted=false;$('loud').hidden=true;play();};
+$('set').onsubmit=e=>{
+  e.preventDefault();code=$('code').value;if(!/^(hendolouca\.github\.io|localhost)$/.test(location.hostname)){$('say').textContent='This is only the file. Open hendolouca.github.io/MONKSTER/live.html in Safari instead.';return;}if(code.length!==6){$('say').textContent='Type the 6 letters and numbers on your in-game camera.';return;}
+  keep('code',code);keep('l1',$('l1').value);keep('l2',$('l2').value);
+  const w=$('words');w.textContent='';if($('l1').value)w.append($('l1').value+'\n');if($('l2').value){const b=document.createElement('b');b.textContent=$('l2').value;w.append(b);}
+  document.activeElement.blur();$('set').hidden=true;$('show').hidden=false;on=true;waiting=false;awake();try{v.play().catch(()=>{});}catch(e){}join();
+};
+// three quick taps go back to the words and the code
+$('show').addEventListener('click',e=>{if(e.target===$('loud'))return;const n=Date.now();taps=n-(window.last_||0)<500?taps+1:1;window.last_=n;if(taps>=3){taps=0;on=false;close();v.srcObject=null;$('show').hidden=true;$('set').hidden=false;}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!on)return;awake();if(v.srcObject)play();const k=call&&call.peerConnection.connectionState;if(k!=='connected')join();});
+})();
+</script>
+</body>
+</html>
