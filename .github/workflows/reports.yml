@@ -1,0 +1,126 @@
+name: Player reports to Discord
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: player-reports
+jobs:
+  reports:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect reports and post them
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          cat > "$RUNNER_TEMP/reports.mjs" <<'JS'
+          // Player names and IDs are never printed here, because this log is public.
+          const HOOK = (process.env.HOOK || '').trim();
+          const URL_ = process.env.RELAY_URL || 'wss://broker.emqx.io:8084/mqtt';
+          const BASE = 'monkster-loucahendo/reports1/', MOST = 20;
+          const fail = t => { console.log('::error::' + t); process.exit(1); };
+          const wait = ms => new Promise(ok => setTimeout(ok, ms));
+          if (!HOOK) fail('Add the DISCORD_WEBHOOK secret first');
+          if (!process.env.RELAY_URL && !/^https:\/\/(\w+\.)?discord(app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(HOOK)) fail('DISCORD_WEBHOOK is not a Discord webhook link');
+
+          const enc = t => new TextEncoder().encode(t);
+          const str = t => { const b = enc(t); return [b.length >> 8, b.length & 255, ...b]; };
+          const key = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc('monkster reports')), 'AES-GCM', false, ['decrypt']);
+          const clean = (t, n) => String(t ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim().slice(0, n) || 'UNKNOWN';
+
+          async function read(b) {
+            try {
+              const list = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12))));
+              const d = list[0];
+              if (!d || typeof d !== 'object') return null;
+              const t = Number(d.t);
+              return { name: clean(d.n, 12), id: clean(d.u, 8), why: clean(d.why, 20), from: clean(d.f, 12), fromId: clean(d.fu, 8), t: Number.isFinite(t) && t > 0 && t < Date.now() + 864e5 ? Math.floor(t / 1000) : 0 };
+            } catch { return null; }
+          }
+
+          async function post(content) {
+            for (let i = 0; i < 4; i++) {
+              let r;
+              try { r = await fetch(HOOK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'Monkster Reports', content, allowed_mentions: { parse: [] } }) }); }
+              catch { await wait(2000); continue; }
+              if (r.ok) return true;
+              if (r.status === 429) { const q = await r.json().catch(() => ({})); await wait(Math.min(20, Number(q.retry_after) || 2) * 1000 + 250); continue; }
+              if (r.status === 401 || r.status === 404) fail('Discord says this webhook does not exist. Make a new one and update the DISCORD_WEBHOOK secret');
+              await wait(2000);
+            }
+            return false;
+          }
+
+          const waiting = new Map();
+          let ws, up = false, last = 0;
+          function send(type, body) {
+            const len = []; let n = body.length;
+            do { len.push(n % 128 | (n > 127 ? 128 : 0)); n = Math.floor(n / 128); } while (n);
+            ws.send(new Uint8Array([type, ...len, ...body]));
+          }
+          function connect() {
+            return new Promise(ok => {
+              let buf = new Uint8Array(0);
+              const end = setTimeout(() => ok(false), 15000);
+              ws = new WebSocket(URL_, 'mqtt'); ws.binaryType = 'arraybuffer';
+              ws.onopen = () => send(0x10, [...str('MQTT'), 4, 2, 0, 60, ...str('mkrep' + Math.random().toString(36).slice(2, 10))]);
+              ws.onerror = ws.onclose = () => { up = false; clearTimeout(end); ok(false); };
+              ws.onmessage = e => {
+                const more = new Uint8Array(e.data), all = new Uint8Array(buf.length + more.length);
+                all.set(buf); all.set(more, buf.length); buf = all;
+                for (;;) {
+                  let n = 0, m = 1, i = 1, b;
+                  do { if (i >= buf.length) return; b = buf[i++]; n += (b & 127) * m; m *= 128; } while (b & 128 && i < 5);
+                  if (buf.length < i + n) return;
+                  const type = buf[0] >> 4, d = buf.slice(i, i + n); buf = buf.slice(i + n);
+                  if (type === 2) { if (d[1] !== 0) return ws.close(); send(0x82, [0, 1, ...str(BASE + '+'), 0]); }
+                  else if (type === 9) { if (d[2] === 128) return ws.close(); up = true; last = Date.now(); clearTimeout(end); ok(true); }
+                  else if (type === 3) {
+                    const tl = d[0] * 256 + d[1], topic = new TextDecoder().decode(d.subarray(2, 2 + tl)), body = d.slice(2 + tl);
+                    last = Date.now();
+                    if (!/^[0-9a-f]{16}$/.test(topic.slice(BASE.length))) continue;
+                    if (!body.length) waiting.delete(topic);
+                    else if (waiting.size < 500 && body.length < 4000) waiting.set(topic, body);
+                  }
+                }
+              };
+            });
+          }
+
+          let on = false;
+          for (let i = 0; i < 3 && !on; i++) { on = await connect(); if (!on) await wait(4000); }
+          if (!on) fail('Could not reach the message service. Reports are kept there and will be tried again next time');
+          const stop = Date.now() + 15000;
+          while (Date.now() < stop && Date.now() - last < 4000) await wait(200);
+
+          let posted = 0, junk = 0, stuck = false;
+          for (const [topic, body] of [...waiting]) {
+            if (posted >= MOST) break;
+            const r = await read(body);
+            if (r) {
+              const text = ['**PLAYER REPORT**', `Player: **${r.name}** (ID \`${r.id}\`)`, `Reason: ${r.why}`, `Reported by: ${r.from} (ID \`${r.fromId}\`)`, ...(r.t ? [`When: <t:${r.t}:f>`] : [])].join('\n');
+              if (!await post(text)) { stuck = true; break; }
+              posted++;
+            } else junk++;
+            // only taken off the service once Discord has it
+            for (let i = 0; i < 3 && waiting.has(topic); i++) {
+              if (!up) await connect();
+              if (up) send(0x31, str(topic));
+              for (let k = 0; k < 20 && waiting.has(topic); k++) await wait(100);
+            }
+          }
+          if (process.env.BY_HAND === 'true' && !posted && !stuck) {
+            if (!await post('The Monkster report robot is working. No new reports right now.')) stuck = true;
+          }
+          console.log(`Posted ${posted}, thrown away ${junk}, still waiting ${waiting.size}`);
+          if (stuck) fail('Discord did not accept a message. It will be tried again next time');
+          try { ws.close(); } catch {}
+          process.exit(0);
+          JS
+          node "$RUNNER_TEMP/reports.mjs"
