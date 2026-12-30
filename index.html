@@ -238,6 +238,14 @@ const bark=(()=>{
   g.globalAlpha=1;
   const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t;
 })();bark.repeat.set(3,5);
+// how far the bark is from the middle of a tree, in the direction dx,dz and at height y: read off the very shape that is drawn
+const barkOf=(geo,radial,rings)=>{const a=geo.attributes.position,R=[];for(let j=0;j<=rings;j++)for(let i=0;i<radial;i++){const k=(rings-j)*(radial+1)+i;R.push(Math.hypot(a.getX(k),a.getZ(k)));}return {R,radial,rings};};
+const BARKS=[barkOf(trunkGeo,9,10),barkOf(nearGeo,20,28)];
+function barkAt(t,dx,dz,y){
+  const {R,radial,rings}=BARKS[t[6]?1:0],v=Math.max(0,Math.min(rings-0.001,(y-t[5])/t[2]*rings)),j=Math.floor(v),f=v-j,c=Math.cos(t[4]),q=Math.sin(t[4]);
+  const step=6.283185/radial,w=((Math.atan2(dx*c-dz*q,dx*q+dz*c)/step)%radial+radial)%radial,i=Math.floor(w)%radial,k=(i+1)%radial,u=(w-Math.floor(w))*step;
+  const at=n=>R[j*radial+n]*(1-f)+R[(j+1)*radial+n]*f,A=at(i),B=at(k);return t[3]*A*B*Math.sin(step)/(A*Math.sin(u)+B*Math.sin(step-u)); // the flat side between two edges
+}
 await tick(0.015);const spots=[],rocks=[],solids=[];
 const N=740,trees=new THREE.InstancedMesh(trunkGeo,new THREE.MeshPhongMaterial({map:bark,bumpMap:bark,bumpScale:0.22,specular:0,shininess:1}),N);
 const o=new THREE.Object3D();
@@ -253,7 +261,7 @@ await tick(0.016);for(let i=0;i<N;i++){
   o.rotation.set((rnd()-0.5)*0.08,rnd()*6.3,(rnd()-0.5)*0.12);
   const s=0.42+rnd()*0.5;o.scale.set(s,1.35+rnd()*0.8,s); // tall: 24 to 39 metres
   o.updateMatrix();trees.setMatrixAt(i,o.matrix);
-  spots.push([o.position.x,zz,18*o.scale.y,s]);
+  spots.push([o.position.x,zz,18*o.scale.y,s,o.rotation.y,o.position.y,Math.abs(o.position.x-pathX(zz))<9]);
 }
 chunk(trees,44,nearGeo);
 
@@ -918,11 +926,21 @@ function hillY(x,z){ // the same three-metre triangles that are drawn, so your f
   const A=DHG.a,n=k*(DHN+1)+i,p=u-i,q=v-k,a=A[n],b=A[n+1],c=A[n+DHN+2],d=A[n+DHN+1];return p>q?a+(b-a)*p+(c-b)*q:a+(c-d)*p+(d-a)*q;
 }
 const STEPS=[]; // things to climb on in the shop
+// the flat tops of things in the spawn room: [middle x, z, how wide, how high]. The pots, and the steps round the foot of every column
+const LTOPS=[];
+function lobTop(u,z,y,hand){ // the highest one under you that your feet (or a hand) are not already well below
+  let h=0;if(hand===undefined){if(y>=0.1&&Math.abs(u)<1.2&&z>-0.55&&z<0.74)h=0.35;} // the desk
+  for(const t of LTOPS){const d=t[3];if(d<=h)continue;const w=t[2]-(hand||0);
+    if(t.length>4){const a=(u-t[0])*t[4]+(z-t[1])*t[5],b=(u-t[0])*t[5]-(z-t[1])*t[4];if(Math.abs(a)>w||Math.abs(b)>t[6]-(hand||0))continue;}
+    else if(Math.abs(u-t[0])>w||Math.abs(z-t[1])>w||Math.hypot(u-t[0],z-t[1])>w)continue;
+    if(d<=y+0.45)h=d;}
+  return h;
+}
 function floorAt(x,z,y){
   if(x<-700){let h=0;for(const [x0,x1,z0,z1,top] of platsNear(x,z))if(top>h&&top<=y+0.45&&x>x0-0.08&&x<x1+0.08&&z>z0-0.08&&z<z1+0.08)h=top;return h;}
   if(x>6500)return bmFloor(x,z,y);
   if(x>4500)return roamFloor(x,z,y);
-  if(x>3500){const r=Math.hypot(x-XL,z),a=Math.abs(Math.atan2(x-XL,-z)),k=a>2.5?9:Math.min(a,Math.abs(a-Math.PI/2),Math.PI-a);return y>-0.01&&0.46<=y+0.45&&r>16.55&&r<17.45&&k<0.175&&x-XL>-3.2?0.46:0;} // the benches
+  if(x>3500){const r=Math.hypot(x-XL,z),a=Math.abs(Math.atan2(x-XL,-z)),k=a>2.5?9:Math.min(a,Math.abs(a-Math.PI/2),Math.PI-a);return Math.max(lobTop(x-XL,z,y),y>-0.01&&0.46<=y+0.45&&r>16.55&&r<17.45&&k<0.175&&x-XL>-3.2?0.46:0);} // the benches
   if(x>2200)return 0;
   if(x>1200){let h=hillY(x,z);if(y>WT.deck-1.3&&Math.hypot(x-WT.x,z-WT.z)<5.7)return WT.deck;for(const [x0,x1,z0,z1,top] of FD)if(top>h&&top<=y+0.45&&x>=x0&&x<=x1&&z>=z0&&z<=z1)h=top;return h;}
   if(x>700){let h=0;for(const [x0,x1,z0,z1,top] of F188)if(top>h&&top<=y+0.45&&x>x0-0.06&&x<x1+0.06&&z>z0-0.06&&z<z1+0.06)h=top;return h;}
@@ -1166,12 +1184,18 @@ function point(){
   for(const {c,beam} of aims){const hit=aimAt(c);beam.visible=!!hit;if(hit){beam.scale.z=hit.distance;dot.position.copy(hit.point);dot.visible=true;}}
 }
 // keep players from walking through walls
-function walls(){
+const HEADAT={x:0,z:0,ok:false}; // where your head really was in the last frame, leaning included
+const headWas=(x,z)=>HEADAT.ok&&Math.hypot(x-HEADAT.x,z-HEADAT.z)<1.2?HEADAT:null; // (nothing after a teleport)
+function walls(){ // the log house: in or out only through its doorways, and never through the roof
   if(MODS.clip)return;
-  const o=renderer.xr.isPresenting?head:{x:0,z:0},b=rig.position,at=(x,z)=>({x:x+o.x,z:z+o.z}),door=v=>v.x>-3&&v.x<1.6&&b.y<3;
-  const was=at(drawn.x,drawn.z),ok=v=>inside(was)===inside(v)||(door(was)&&door(v));
-  if(ok(at(b.x,b.z)))return;
-  if(ok(at(b.x,drawn.z))){b.z=drawn.z;vel.z=0;}else if(ok(at(drawn.x,b.z))){b.x=drawn.x;vel.x=0;}else{b.x=drawn.x;b.z=drawn.z;vel.x=vel.z=0;}
+  const o=renderer.xr.isPresenting?head:{x:0,y:0.62,z:0},b=rig.position,v={x:b.x+o.x,z:b.z+o.z};if(b.y<-1||Math.abs(v.x)>9||Math.abs(v.z)>9)return;
+  const was=headWas(v.x,v.z)||{x:drawn.x+o.x,z:drawn.z+o.z},door=q=>q.x>-3&&q.x<1.6&&b.y<3,a=inside(was),c=inside(v);
+  if(!a&&!c)return;
+  if(a!==c&&!(door(was)&&door(v))||a&&c&&!door(v)){
+    const x=a?Math.max(-5.5,Math.min(5.5,v.x)):was.x,z=a?Math.max(-5.5,Math.min(5.5,v.z)):was.z;
+    if(x!==v.x){b.x+=x-v.x;vel.x=0;v.x=x;}if(z!==v.z){b.z+=z-v.z;vel.z=0;v.z=z;}
+  }
+  const top=12.55-0.6*Math.abs(v.z),up=b.y+o.y-top;if(inside(v)&&up>0&&up<2.5){b.y-=up;vel.y=Math.min(0,vel.y);} // just under the slope of the roof
 }
 await tick(0.159);rig.position.set(...LOBBY.at);yaw=LOBBY.face;
 const R=0.09,ARM=1,vel=new THREE.Vector3(),head=new THREE.Vector3(),drawn=new THREE.Vector3();
@@ -1201,11 +1225,13 @@ function touch(pt,from){
     for(const a of ['x','y','z'])for(const v of [b.min[a]-R,b.max[a]+R])if(!best||Math.abs(pt[a]-v)<best.d)best={a,v,d:Math.abs(pt[a]-v)};
     const q=pt.clone();q[best.a]=best.v;return q;
   }
+  if(inLobby(pt.x)&&pt.y<1.3){const h=lobTop(pt.x-XL,pt.z,pt.y,0.1);if(h&&pt.y<h+R)return new THREE.Vector3(pt.x,h+R,pt.z);} // the top of a plant pot
   if(pool.length){const stop=handStop(pt);if(stop&&stop.distanceToSquared(pt)>1e-6)return stop;}
-  for(const [x,z,h,s] of spots){
+  for(const t of spots){
     if(pt.y<-5||pt.x>150||pt.x<-300)break;
-    const dx=pt.x-x,dz=pt.z-z,min=s*0.95+R;
-    if(Math.abs(dx)>min+0.01||Math.abs(dz)>min+0.01||pt.y>h)continue;
+    const [x,z,h,s]=t,dx=pt.x-x,dz=pt.z-z,far=s*2.6+R;
+    if(Math.abs(dx)>far||Math.abs(dz)>far||pt.y>h)continue;
+    const min=barkAt(t,dx,dz,pt.y)+R;
     const d=Math.hypot(dx,dz);
     if(d<=min+0.01&&d>0)return new THREE.Vector3(x+dx/d*min,pt.y,z+dz/d*min);
   }
@@ -1254,7 +1280,7 @@ function climbable(pt){
 // The movement settings and method are Gorilla Tag's own, from the locomotion code its makers share:
 // github.com/Another-Axiom/GorillaLocomotion, MIT License, Copyright (c) 2021 Another-Axiom.
 // Permission is granted, free of charge, to use, copy, modify, publish and sell copies, provided this notice is kept. It comes with no warranty of any kind.
-const GT={limit:0.4,jump:1.1,top:6.5,frames:8/72,reach:1.5,unstick:1,slip:0.001,slipBoth:0.03,gravity:9.81,friction:0.6,fastTop:8.9,fastJump:1.3};
+const GT={limit:0.4,jump:1.1,top:6.5,frames:8/72,reach:1.5,unstick:1,slip:0.001,slipBoth:0.03,gravity:9.81,friction:0.6,fastTop:9.15,fastJump:1.3};
 const trail={last:null}; // how your body has really moved over the last 8 frames is kept in history
 function trailAdd(p,dt){
   if(trail.last){const v=p.clone().sub(trail.last);if(v.length()<Math.max(0.6,dt*25)){v.dt=dt;history.push(v);}else history.length=0;}
@@ -1721,9 +1747,10 @@ function sticks(){
 function pushOut(p,r,feet){
   if(feet<0.45&&feet>-1){const dx=p.x-XL-1.62,dz=p.z-1,d=Math.hypot(dx,dz),min=0.17+r;if(d<min&&d>0.001){p.x=XL+1.62+dx/d*min;p.z=1+dz/d*min;}} // the camera's stand
   if(!SEAT.on&&feet<0.5&&feet>-1){const dx=p.x-SEAT.x,dz=p.z-SEAT.z,d=Math.hypot(dx,dz),min=0.36+r;if(d<min&&d>0.001){p.x=SEAT.x+dx/d*min;p.z=SEAT.z+dz/d*min;}}
-  for(const list of feet<-10||p.x>150||p.x<-300?NONE:[spots,rocks])for(const [x,z,h,s] of list){
-    const dx=p.x-x,dz=p.z-z,min=s+r;
-    if(Math.abs(dx)>min||Math.abs(dz)>min||feet+0.4>h)continue;
+  for(const list of feet<-10||p.x>150||p.x<-300?NONE:[spots,rocks])for(const t of list){
+    const [x,z,h,s]=t,dx=p.x-x,dz=p.z-z;let min=s+r;const far=list===spots&&r<0.4?s*2.6+r:min;
+    if(Math.abs(dx)>far||Math.abs(dz)>far||feet+0.4>h)continue;
+    if(far>min)min=Math.max(barkAt(t,dx,dz,feet+0.45),barkAt(t,dx,dz,feet+0.65))+r-0.03;
     const d=Math.hypot(dx,dz)||1;if(d<min){p.x=x+dx/d*min;p.z=z+dz/d*min;}
   }
   for(const b of solidsNear(p.x,p.z)){
@@ -1825,7 +1852,7 @@ function prepare(){
   solidify();
   for(const m of solidMeshes){
     const e=m.rotation;
-    if(!chair.includes(m)&&(m.userData.log||(!e.x&&!e.y&&!e.z))){const bx=new THREE.Box3().setFromObject(m);bx.walk=!!m.userData.walk;solids.push(bx);}
+    if(!chair.includes(m)&&(m.userData.log||(!e.x&&!e.y&&!e.z))){const bx=new THREE.Box3().setFromObject(m);bx.walk=!!m.userData.walk;if(m.userData.desk)bx.desk=true;solids.push(bx);}
   }
   solids.push(Object.assign(new THREE.Box3(new THREE.Vector3(XL-1.2,0,-0.55),new THREE.Vector3(XL+1.2,0.35,0.74)),{desk:true}),new THREE.Box3(new THREE.Vector3(XL-0.73,0.35,-0.27),new THREE.Vector3(XL+0.73,1.39,-0.05))); // the desk and computer in the spawn room
   // only four point lights run at once, placed on the nearest lamps
@@ -2078,6 +2105,9 @@ function slab(w,h,d,x,y,z,m,hit){const o=new THREE.Mesh(new THREE.BoxGeometry(w,
   for(let x=-90;x<90;x+=12){const a=x,b=x+12;if(b<=-1.6||a>=1.6)piece(12,T,1.6,x+6,T/2-1,BACK+0.8,true);else{piece(-1.6-a,T,1.6,(a-1.6)/2,T/2-1,BACK+0.8,true);piece(b-1.6,T,1.6,(b+1.6)/2,T/2-1,BACK+0.8,true);piece(3.2,T-1-3,1.6,0,(T-1+3)/2,BACK+0.8,false);}}
   for(let x=-84;x<=84;x+=12)if(Math.abs(x)>8){piece(2.2,T-4,1.1,x,(T-4)/2-1,BACK-0.4,true);piece(2.9,1.4,1.7,x,0.6,BACK-0.6,true);} // buttresses
   for(const y of [6.5,20,34])piece(180,0.7,0.5,0,y,BACK-0.15,false);
+  const side=(w,h,d,x,y,z,hit)=>{const o=slab(w,h,d,x,y,z,m,hit),uv=o.geometry.attributes.uv,n=o.geometry.attributes.normal;for(let i=0;i<uv.count;i++){const a=Math.abs(n.getX(i))>0.5?d:w,b=Math.abs(n.getY(i))>0.5?d:h;uv.setXY(i,(uv.getX(i)*a+(Math.abs(n.getX(i))>0.5?z:x)-a/2)/5,(uv.getY(i)*b+y-h/2)/5);}return o;};
+  for(const e of [-1,1]){for(let z=2;z>-272;z-=12){side(1.6,T,12,e*79.2,T/2-1,z,true);side(0.5,0.7,12,e*78.35,6.5,z,false);}for(let z=-10;z>-260;z-=24)side(1.1,T-4,2.2,e*78.2,(T-4)/2-1,z,true);}
+  for(let x=-72;x<=72;x+=12)side(12,T,1.6,x,T/2-1,DEEP-1.2,true);
   {const rk=new THREE.MeshPhongMaterial({map:rockTex(),color:0x8a8a94,specular:0x111111,shininess:5});for(const e of [-1,1])slab(0.5,3.4,2.2,e*1.8,1.6,7.05,rk,true);slab(4.1,0.5,2.2,0,3.2,7.05,rk);} // the covered way from the house into the wall
   const f=new THREE.SpriteMaterial({map:glow('255,150,60'),depthWrite:false,blending:THREE.AdditiveBlending});
   for(const x of [-54,-30,-14,14,30,54]){const l=new THREE.PointLight(0xff9a40,1.3,13);l.position.set(x+2,3.1,BACK-1);scene.add(l);const q=new THREE.Sprite(f);q.position.set(x+2,3.1,BACK-0.45);q.scale.set(1.6,1.9,1);scene.add(q);const c=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.08,0.3,10),iron);c.position.set(x+2,2.75,BACK-0.3);scene.add(c);}
@@ -2115,7 +2145,7 @@ for(let i=0;i<14;i++){
 }
 // palm trees in planters, kept off the middle walkway
 for(const [x,z] of [[-2.8,-2],[2.8,6]]){
-  await tick(0.257);slab(2,0.5,2,M+x,0.25,z,mall_white,true);
+  await tick(0.257);slab(2,0.55,2,M+x,0.275,z,mall_white,true).userData.desk=true;STEPS.push([M+x-1,M+x+1,z-1,z+1,0.55]);
 }
 await tick(0.258);slab(2.4,0.02,3,M+7.7,0.03,-6.2,solid(0xb3202a));
 for(const z of [-6,8]){await tick(0.260);const l=new THREE.PointLight(0xfff0e0,0.9,20);l.position.set(M,4,z);scene.add(l);}
@@ -2127,7 +2157,7 @@ function travel(){
   for(const c of PATHS)c.G.visible=c.zone===zone&&p.y>-0.5&&Math.hypot(x-c.mx,z-c.mz)<(zone==='forest'?26:75);
   if(!zone){if(x<700&&p.y<1&&Math.hypot(x-476.5,z-39.5)<0.5)go(0,0.5,-Math.PI/2);return;} // out of the backrooms
   if(p.y<-0.3&&zone==='forest'&&(ST.open||p.y<-1))return;
-  const rects=[zone==='arena'?[IX-39.1,IX+39.1,-39.1,39.1]:zone==='park'?[PX-49.4,PX+49.4,-49.4,49.4]:zone==='mall'?[M-9.5,M+9.5,-16.3,16.3]:[-78,78,DEEP,BACK-0.6]],here=PATHS.filter(c=>c.zone===zone);
+  const rects=[zone==='arena'?[IX-39.1,IX+39.1,-39.1,39.1]:zone==='park'?[PX-49.4,PX+49.4,-49.4,49.4]:zone==='mall'?[M-9.5,M+9.5,-16.3,16.3]:[-77.4,77.4,DEEP+0.4,BACK-0.6]],here=PATHS.filter(c=>c.zone===zone);
   if(zone==='mall'&&myMods())rects.push([M-11,M-9,-12.6,-11.4],[M-17.6,M-10.4,-15.6,-8.4]); // the mod room
   if(zone==='mall'&&p.y<1.7)rects.push(...SHOP_HOLD);
   if(isStaff())for(const v of SVENTS)rects.push([v.x-Math.abs(v.dz)*1.25-0.7*Math.abs(v.dx),v.x+Math.abs(v.dz)*1.25+0.2*Math.abs(v.dx),v.z-(v.dz?0.9:1.25),v.z+(v.dz?0.9:1.25)]);
@@ -3507,7 +3537,7 @@ me.dev=DEVS.includes(me.pid)&&!me.noDev;
 // who has the blue CONTENT CREATOR tag and badge
 const CREATORS=[...OWNERS,'46SAX756'],CCBADGE=[...CREATORS,'HY7T9CEU'];/* CCBADGE: the badge; CREATORS: the badge and the tag */me.tag=CREATORS.includes(me.pid)&&!me.noTag;me.cbadge=CCBADGE.includes(me.pid)&&!me.noCb;if(me.cbadge)me.badge=false;/* one badge at a time */
 // the yellow BETA TESTER tag and the yellow MODERATOR tag: only for show, they give nobody any powers
-const TESTERS=[...new Set([...OWNERS,...DEVS,'NDKEQYHH','HY7T9CEU','46SAX756'])],MODERATORS=[...new Set([...OWNERS,...DEVS])];me.tester=TESTERS.includes(me.pid)&&!me.noTester;me.modtag=MODERATORS.includes(me.pid)&&!me.noModtag;
+const TESTERS=[...new Set([...OWNERS,...DEVS,'NDKEQYHH','HY7T9CEU','46SAX756','C2BPYENC'])],MODERATORS=[...new Set([...OWNERS,...DEVS])];me.tester=TESTERS.includes(me.pid)&&!me.noTester;me.modtag=MODERATORS.includes(me.pid)&&!me.noModtag;
 // who may hold the ban and kick hammers: nobody yet. To lift a ban, put their ID in UNBANNED
 await tick(0.310);const HAMMERS={WFK2J64S:['ban','kick'],X4PNEU2K:['ban','kick'],'5XTV9EBN':['kick'],WWW7228N:['kick'],'6JUU4UCD':['kick'],NFS5SE2W:['kick']},UNBANNED=['5XTV9EBN','WWW7228N'];
 const MOD_BUYERS=[]; // who has bought the mod menu (£7.99): put their player ID here, like 'ABCD1234'. Owners always have it
@@ -3648,6 +3678,20 @@ function rigPose(r,colour,limb,show){
   });
 }
 let myRig=null;
+// your own body seen in a shiny floor: the same shapes drawn a second time, upside down underneath it
+const TWIN={g:new THREE.Group(),list:[],src:[],flip:new THREE.Matrix4().makeScale(1,-1,1)};TWIN.g.userData.soft=true;scene.add(TWIN.g);
+function twinTick(){
+  const g=TWIN.g,p=rig.position;g.visible=(inLobby(p.x)||inShop())&&p.y<4&&!!myRig&&!BM.here;if(!g.visible)return;
+  const src=[];myBody.root.updateMatrixWorld(true);
+  const walk=(o,own)=>{if(!own&&!o.visible)return;if(o.isMesh&&!Array.isArray(o.material)&&o.material.visible!==false)src.push(o);for(const c of o.children)walk(c,false);};
+  walk(myBody.root,true);if(!myBody.head.visible)walk(myBody.head,true); // (your head is hidden from your own eyes, but not from the floor)
+  for(const o of [myRig.arms,myRig.hands])if(o.visible)src.push(o);
+  if(src.length!==TWIN.src.length||src.some((o,i)=>o!==TWIN.src[i]||o.geometry!==TWIN.list[i].geometry)){
+    for(const o of TWIN.list)g.remove(o);TWIN.src=src;
+    TWIN.list=src.map(o=>{let k;if(o.isSkinnedMesh){k=new THREE.SkinnedMesh(o.geometry,o.material);k.bind(o.skeleton,new THREE.Matrix4());k.bindMode='detached';}else k=new THREE.Mesh(o.geometry,o.material);k.matrixAutoUpdate=false;k.frustumCulled=false;k.userData.soft=true;g.add(k);return k;});
+  }
+  TWIN.list.forEach((k,i)=>{const o=src[i];k.material=o.material;k.matrix.multiplyMatrices(TWIN.flip,o.isSkinnedMesh?o.matrix:o.matrixWorld);k.matrixWorldNeedsUpdate=true;});
+}
 function rigTick(){
   if(!myRig)myRig=rigMake(myBody);
   const tn=performance.now(),fd=Math.min(0.1,(tn-(rigTick.at||tn))/1000);rigTick.at=tn;faceTick(myRig,tn-(VX.lvlAt||-1e4)<150&&me.mic!==false&&micTrack()&&micTrack().enabled?VX.lvl:0,fd);
@@ -3834,12 +3878,12 @@ function shopRoom(t){
   // the room
   slab(SHD+0.1,0.02,hw*2,X(SHD/2-0.05),0.012,z,solid(t.floor));
   slab(0.12,SHH,hw*2+0.24,X(SHD+0.06),SHH/2,z,wall,true);
-  for(const e of [-1,1]){slab(SHD,SHH,0.12,X(SHD/2),SHH/2,z+e*(hw+0.06),wall,true);slab(SHD-0.2,0.12,0.03,X(SHD/2),0.06,z+e*(hw-0.015),main);slab(0.2,SHH,hw-ow,X(0.1),SHH/2,z+e*(ow+hw)/2,main,true);}
-  slab(SHD,0.1,hw*2+0.24,X(SHD/2),SHH+0.05,z,white,true);
-  slab(0.2,SHH-SHO,ow*2,X(0.1),(SHH+SHO)/2,z,main,true);
+  for(const e of [-1,1]){slab(SHD,SHH,0.12,X(SHD/2+0.04),SHH/2,z+e*(hw+0.06),wall,true);slab(SHD-0.2,0.12,0.03,X(SHD/2),0.06,z+e*(hw-0.015),main);slab(0.2,SHH,hw-ow,X(0.125),SHH/2,z+e*(ow+hw)/2,main,true);}
+  slab(SHD,0.1,hw*2+0.24,X(SHD/2+0.04),SHH+0.05,z,white,true);
+  slab(0.2,SHH-SHO,ow*2,X(0.125),(SHH+SHO)/2,z,main,true);
   // the shop front: a frame, a striped awning and the name in lights
   for(const e of [-1,1])slab(0.1,SHO+0.12,0.16,X(-0.04),(SHO+0.12)/2,z+e*(ow+0.06),trim,true);
-  slab(0.1,0.16,ow*2+0.28,X(-0.04),SHO+0.07,z,trim);
+  slab(0.1,0.16,ow*2+0.3,X(-0.052),SHO+0.07,z,trim);
   const n=10,sw=(ow*2+0.5)/n;for(let i=0;i<n;i++){const zz=z-ow-0.25+sw*(i+0.5),a=slab(0.86,0.05,sw,X(-0.42),3.12,zz,i%2?trim:main);a.rotation.z=s*0.3;slab(0.05,0.2,sw,X(-0.83),2.9,zz,i%2?trim:main);}
   slab(0.1,0.76,ow*2+0.1,X(-0.05),3.74,z,main);slab(0.06,0.06,ow*2+0.2,X(-0.08),4.14,z,trim);slab(0.06,0.06,ow*2+0.2,X(-0.08),3.34,z,trim);
   sign(t.name,Math.min(3.6,ow*2-0.1),0.66,hex(t.main),hex(t.trim),X(-0.115),3.74,z,ry);
@@ -6857,7 +6901,7 @@ const LG=new THREE.Group(),LCOLD=new THREE.Group(),LCOL=new THREE.Group(),LK=new
     const prof=[[0,-0.6],[0,0.42],[0.1,0.5],[0.3,0.5],[0.36,0.4],[0.66,0.4],[0.74,0.28],[1.0,0.28],[1.08,-0.03]];
     for(let i=0;i<prof.length-1;i++){const [o0,p0]=prof[i],[o1,p1]=prof[i+1];
       grid('trim_'+q.id,44,1,(u,v)=>{const o=o0+(o1-o0)*v,[a,y]=path(u,o);return place(a,y,rim(Math.min(20,Math.abs(a)))-(p0+(p1-p0)*v));},(u,v)=>[u*len/2.4,(i+v)*0.17],p=>{const a=p[0]*q.tx+p[2]*q.tz,l=Math.hypot(a,p[1]-AS)||1,ox=p[1]<AS?Math.sign(a):a/l,oy=p[1]<AS?0:(p[1]-AS)/l,no=p1-p0,np=-(o1-o0);return [q.tx*ox*-no-q.dx*-np,oy*-no,q.tz*ox*-no-q.dz*-np];},i===1||i===5||i===0||i===7);}
-    for(const e of [-1,1])block('trim_'+q.id,q.phi,e*(AW+0.56),0.55,rim(AW+0.5)-0.2,1.22,1.1,0.76,2.4);
+    for(const e of [-1,1]){block('trim_'+q.id,q.phi,e*(AW+0.56),0.55,rim(AW+0.5)-0.2,1.22,1.1,0.76,2.4);const a=e*(AW+0.56),d=rim(AW+0.5)-0.2;LTOPS.push([q.dx*d+q.tx*a,q.dz*d+q.tz*a,0.61,1.1,q.tx,q.tz,0.38]);}
     block('trim_'+q.id,q.phi,0,AT+0.52,LR-0.3,0.95,1.5,0.62,2.4,false);
     // the way in
     const D0=LR-0.2,D1=LR+AD;
@@ -6867,11 +6911,11 @@ const LG=new THREE.Group(),LCOLD=new THREE.Group(),LCOL=new THREE.Group(),LK=new
       const uv=(a,y)=>[a/2.4,y/2.4],back=()=>[-q.dx,0,-q.dz],wide=a=>Math.max(-AW,Math.min(AW,a));
       for(const e of [-1,1])grid('end_'+q.id,8,14,(u,v)=>{const a=e*(DW+(AW*1.02-DW)*Math.sin(u*PI/2));return place(a,(top(wide(a/1.02))+0.04)*v,D1-0.02);},(u,v,p)=>uv(e*(DW+(AW-DW)*Math.sin(u*PI/2)),p[1]),back);
       grid('end_'+q.id,14,12,(u,v)=>{const a=(u*2-1)*DW,y=DH+(top(a)+0.04-DH)*v;return place(a,y,D1-0.02);},(u,v,p)=>uv((u*2-1)*DW,p[1]),back);
-      for(const e of [-1,1])block('trim_'+q.id,q.phi,e*(DW+0.13),DH/2+0.06,D1-0.1,0.26,DH+0.12,0.34,2.4,true,[2,8,2]);block('trim_'+q.id,q.phi,0,DH+0.17,D1-0.1,DW*2+0.7,0.3,0.42,2.4,true,[10,2,2]);
+      for(const e of [-1,1])block('trim_'+q.id,q.phi,e*(DW+0.08),DH/2+0.03,D1-0.1,0.26,DH+0.06,0.34,2.4,true,[2,8,2]);block('trim_'+q.id,q.phi,0,DH+0.11,D1-0.1,DW*2+0.7,0.3,0.42,2.4,true,[10,2,2]);
     }
     { // the frame of the doorway at the far end
       const E=q.line[4],f=q.hz<0?0:PI,x=q.hz<0?E[0]:-E[0],r=Math.abs(E[1])*(E[1]*q.hz>0?1:-1)+0.12,k='@'+q.id+'@frame';
-      for(const e of [-1,1])block(k,f,x+e*1.57,1.5,r,0.3,3,0.56,2.4,true,[2,8,2]);block(k,f,x,2.95,r,3.44,0.2,0.58,2.4,true,[10,2,2]);
+      for(const e of [-1,1])block(k,f,x+e*1.57,1.45,r,0.3,2.9,0.56,2.4,true,[2,8,2]);block(k,f,x,2.92,r,3.48,0.24,0.6,2.4,true,[10,2,2]);
     }
     { // the corridor
       const L=q.line,side=e=>L.map((p,i)=>{const d=(a,b)=>{const x=b[0]-a[0],z=b[1]-a[1],l=Math.hypot(x,z);return [x/l,z/l];},f=i?d(L[i-1],p):d(p,L[1]),g=i<L.length-1?d(p,L[i+1]):f,n=[-(f[1]+g[1]),f[0]+g[0]],l=Math.hypot(...n),k=DW/((-f[1]*n[0]+f[0]*n[1])/l);return [p[0]+n[0]/l*k*e,p[1]+n[1]/l*k*e];}),lf=side(-1),rt=side(1),mix=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k];let run=0;
@@ -6891,6 +6935,7 @@ const LG=new THREE.Group(),LCOLD=new THREE.Group(),LCOL=new THREE.Group(),LK=new
     // fluted columns each side
     for(const e of [-1,1]){
       await tick(0.9548);const t=q.phi+e*0.305,cx=Math.sin(t)*(LR-1.3),cz=-Math.cos(t)*(LR-1.3);
+      LTOPS.push([cx,cz,0.98,0.34],[cx,cz,0.92,0.52],[cx,cz,0.78,0.84]);
       lathe('stone',cx,cz,[[0.98,0],[0.98,0.34],[0.9,0.36],[0.93,0.46],[0.9,0.56],[0.76,0.6],[0.76,0.66],[0.8,0.72],[0.78,0.8],[0.66,0.86]],24);
       grid('stone',80,8,(u,v)=>{const r=(0.62-0.07*v*v)*(1-0.055*Math.max(0,Math.sin(u*2*PI*20))),k=u*2*PI;return [cx+Math.sin(k)*r,0.84+(12.35-0.84)*v,cz+Math.cos(k)*r];},(u,v)=>[u*3,v*9],p=>[p[0]-cx,0,p[2]-cz]);
       lathe('gold',cx,cz,[[0.56,12.3],[0.66,12.33],[0.66,12.43],[0.56,12.46]],24,false);lathe('stone',cx,cz,[[0.55,12.45],[0.6,12.75],[0.86,13.15],[0.96,13.2],[0.96,13.62]],24,false);
@@ -6926,7 +6971,7 @@ const LG=new THREE.Group(),LCOLD=new THREE.Group(),LCOL=new THREE.Group(),LK=new
     arc('stone',16.6,17.4,0.36,0.46,0.17,16);for(const k of [-1,0,1]){const c=phi+k*0.13;block('stone',c,0,0.18,17,0.3,0.36,0.56,2.4);}
     for(const e of [-1,1]){
       await tick(0.955);const t=phi+e*0.235,cx=Math.sin(t)*17.6,cz=-Math.cos(t)*17.6;
-      lathe('stone',cx,cz,[[0.36,0],[0.4,0.04],[0.36,0.1],[0.44,0.2],[0.58,0.55],[0.62,0.86],[0.66,0.88],[0.66,0.96],[0.56,0.96],[0.54,0.84]],22);lathe('soil',cx,cz,[[0.55,0.86],[0,0.88]],14,false);
+      lathe('stone',cx,cz,[[0.36,0],[0.4,0.04],[0.36,0.1],[0.44,0.2],[0.58,0.55],[0.62,0.86],[0.66,0.88],[0.66,0.96],[0.56,0.96],[0.54,0.84]],22);lathe('soil',cx,cz,[[0.55,0.86],[0,0.88]],14,true);LTOPS.push([cx,cz,0.66,0.92]);
       for(let i=0;i<34;i++){const a=i*2.39996+e+phi,l=1.0+((i*37)%11)/11*0.9,lean=0.25+(i/34)*0.85,w=0.10+((i*13)%5)*0.012,s=Math.sin(a),c=Math.cos(a);
         grid('leaf',2,7,(u,v)=>{const x=(u*2-1)*w*Math.sin(PI*Math.min(0.99,0.1+v*0.88))*1.2,out=l*v*Math.sin(lean)*(0.6+0.6*v),y=0.86+l*(v*Math.cos(lean*0.7)*1.25-v*v*v*lean*0.62)+Math.abs(u*2-1)*0.05*Math.sin(PI*v);return [cx+s*(0.05+out)+c*x,y,cz+c*(0.05+out)-s*x];},(u,v)=>[u,v],up,false);}
     }
@@ -6973,7 +7018,7 @@ end_infect:M_({map:tintT,color:0xf0812a}),end_bots:M_({map:tintT,color:0xb8292a}
   for(const q of ARCHES)for(const k of ['@'+q.id,'lead_'+q.id])Object.assign(LMATS,{[k+'@wall']:wm['tun_'+q.id],[k+'@floor']:wm['tfl_'+q.id],[k+'@roof']:q.id==='back'?(q.rf=q.rf||M_({map:roofT_})):LMATS.stone,[k+'@run']:LMATS.runner,[k+'@frame']:LMATS['trim_'+q.id],[k+'@case']:cs,[k+'@lamp']:cl});
   // polished marble: you see the room in it, more at a slant, like the real thing
   const fm=LMATS.floor=M_({map:floorT,transparent:true,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:4});
-  fm.onBeforeCompile=s=>{s.vertexShader='varying vec3 vAt;\n'+s.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nvAt=(modelMatrix*vec4(position,1.)).xyz;');s.fragmentShader='varying vec3 vAt;\n'+s.fragmentShader.replace('#include <fog_fragment>','#include <fog_fragment>\nfloat up_=clamp(normalize(cameraPosition-vAt).y,0.,1.);gl_FragColor.a=mix(.93,.52,pow(1.-up_,3.));');};
+  fm.onBeforeCompile=s=>{s.vertexShader='varying vec3 vAt;\n'+s.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\nvAt=(modelMatrix*vec4(position,1.)).xyz;');s.fragmentShader='varying vec3 vAt;\n'+s.fragmentShader.replace('#include <fog_fragment>','#include <fog_fragment>\nfloat up_=clamp(normalize(cameraPosition-vAt).y,0.,1.);gl_FragColor.a=mix(.68,.50,pow(1.-up_,3.));');};
   const light=LBAKE.length>100?Uint8Array.from(atob(LBAKE),c=>c.charCodeAt(0)):null;let at=0;
   const under=new THREE.Group();under.scale.y=-1;
   for(const [key,b] of LK){
@@ -8846,7 +8891,7 @@ function rNav(x0,z0,nx,nz,cs,free,pass){const N={x0,z0,nx,nz,cs,free:new Uint8Ar
 }
 const RO={was:false,zone:'',kill:-1,killer:0,hold:new THREE.Vector3(),grace:6,send:0,empty:99,known:new Set(),immune:new Map(),keep:null,snd:null,sndZ:'',in:false};
 const rzone=(x,y,z)=>y>-7&&Math.abs(x-XF)>156&&z<71?(x<XF?'pyr':'asy'):x-XF>62.2&&z>71?'sewer':z>=71.7?'lab':y<-7?(x-XF<-37.5?'cata':'cave'):'desert';
-const RSP={lab:[0,0,193.5,0],desert:[0,0,62,0],cave:[52.5,-8.6,-64,0],cata:[-36,-24,-125,Math.PI/2],sewer:[74,-3,SwZC,-Math.PI/2],pyr:[-160,0,0,Math.PI/2],asy:[160,0,0,-Math.PI/2]};
+const RSP={lab:[0,0,193.5,0],desert:[0,0,62,0],cave:[53.6,-9.4,-70,0],cata:[-36,-24,-125,Math.PI/2],sewer:[74,-3,SwZC,-Math.PI/2],pyr:[-160,0,0,Math.PI/2],asy:[160,0,0,-Math.PI/2]};
 function roamSpawn(z){const s=RSP[z];spawnAt({at:[XF+s[0],roamFloor(XF+s[0],s[2],s[1]+0.3),s[2]],face:s[3]});}
 function rmReset(m){const P={lab:[-9,89],desert:[-70,-150],cave:[62,-201],cata:[CX0+4.5,CZ0+4.5],sewer:[SwX0+39.5*SwC,SwZ0+47.5*SwC]}[m.z];m.pos.set(XF+P[0],0,P[1]);m.chase=false;m.prey='';m.goal=null;m.surf=0;m.leave=0;}
 RM_.forEach(rmReset);
@@ -9043,7 +9088,7 @@ function roamTick(dt,time){
     const f=new THREE.Vector3(0,0,-1).transformDirection((vr?renderer.xr.getCamera(camera):camera).matrixWorld);f.y=0;f.normalize();
     if(toss){}else if(t<1.5){const J=scareEat(['drop','slam','rise','stare','rise','slam','slam','rise','stare','drop'][m.i],t),D_=J.d+[0.15,0.25,0.35,0,0.12,0.75*(m.k||1),...RB_.map(q=>q.kd)][m.i];if(m.i===5){m.open=Math.min(1.25,t*1.5);m.reach=1;if(RIT.kind===1){m.k=0.75;m.g.scale.setScalar(2.5);}}m.walk+=dt*14;rmPose(m,time,true);m.body.rotation.set(m.i===1?0.1:0,0,J.roll);if(m.i===1||m.i===3)m.arms.forEach((a,i)=>{a.s.rotation.set(-1.25+Math.sin(t*19+i)*0.12,0,a.e*0.35);a.f.rotation.x=-0.5;});
       m.g.quaternion.setFromAxisAngle(UP,Math.atan2(-f.x,-f.z));m.g.position.set(0,0,0);m.g.updateMatrixWorld(true);const h=m.head.getWorldPosition(rA);m.g.position.set(eye.x+f.x*D_-f.z*J.dx-h.x,eye.y+0.08+J.dy-h.y,eye.z+f.z*D_+f.x*J.dx-h.z);m.g.visible=!J.gone;}else m.g.visible=false;
-    if(t>(toss?TOSS_END:3)){RO.kill=-1;RO.grace=6;roamSpawn(['desert','cave','cata','pyr','asy'].includes(rzone(RO.hold.x,RO.hold.y,RO.hold.z))?'desert':'lab');for(const m of RM_)rmPlace(m,0,true);for(const m of RB_){bdPlace(m,0,true);m.open=0;}}
+    if(t>(toss?TOSS_END:3)){RO.kill=-1;RO.grace=6;roamSpawn(rzone(RO.hold.x,RO.hold.y,RO.hold.z));for(const m of RM_)rmPlace(m,0,true);for(const m of RB_){bdPlace(m,0,true);m.open=0;}}
   }
 }
 // ---- one of everything in the game, asleep in the tubes ----
@@ -10198,7 +10243,7 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
   }
   if(dying<0&&!MODS.clip&&(rig.position.y>-1||rig.position.y<-10)){
     const off=renderer.xr.isPresenting?head:{x:0,z:0},c={x:rig.position.x+off.x,z:rig.position.z+off.z};
-    pushOut(c,0.25,rig.position.y);if(pool.length&&rig.position.y>-1&&!SEAT.on&&!slide&&Math.hypot(c.x-drawn.x-off.x,c.z-drawn.z-off.z)<2)bodyStop(c,rig.position.y,{x:drawn.x+off.x,z:drawn.z+off.z});if(BM.here)bmBump(c.x-off.x-rig.position.x,c.z-off.z-rig.position.z);rig.position.x=c.x-off.x;rig.position.z=c.z-off.z;
+    pushOut(c,0.25,rig.position.y);if(pool.length&&rig.position.y>-1&&!SEAT.on&&!slide&&Math.hypot(c.x-drawn.x-off.x,c.z-drawn.z-off.z)<2)bodyStop(c,rig.position.y,headWas(c.x,c.z)||{x:drawn.x+off.x,z:drawn.z+off.z});if(BM.here)bmBump(c.x-off.x-rig.position.x,c.z-off.z-rig.position.z);rig.position.x=c.x-off.x;rig.position.z=c.z-off.z;
   }
   monsters.forEach(m=>pushOut(m.userData.at,0.5,m.userData.at.y));
   if(!renderer.xr.isPresenting)camera.position.y=Math.hypot(rig.position.x-SEAT.x,rig.position.z-SEAT.z)<0.55&&rig.position.y<1?0.7-(SEAT.on?rig.position.y:0):0.62;
@@ -10217,10 +10262,10 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
   if(renderer.xr.isPresenting){const e=renderer.xr.getCamera(camera).matrixWorld.elements;if(Math.hypot(e[0],e[2])>0.3)me4.rotation.y=Math.atan2(-e[2],e[0]);}
   else me4.rotation.y=yaw;
   settle();
-  moveArms();bmBody(dt);rigTick();
+  moveArms();bmBody(dt);rigTick();twinTick();
   if(mirror)mirror.visible=rig.position.distanceTo(mirror.position)<6;
   snapTurn();
-  drawn.copy(rig.position);
+  drawn.copy(rig.position);{const h=renderer.xr.isPresenting?head:{x:0,z:0};HEADAT.x=drawn.x+h.x;HEADAT.z=drawn.z+h.z;HEADAT.ok=true;}
   if(renderer.xr.isPresenting||warm>0){warm--;CAM.fresh_=false;camTick(dt);const au=scene.autoUpdate;if(CAM.fresh_&&!CAM.out)scene.autoUpdate=false;renderer.render(scene,camera);scene.autoUpdate=au;if(EYE.want){EYE.want=false;eyeGrab();}} // where everything is was just worked out for the camera's picture // nothing is drawn outside VR
 });
 // voice needs a yes before you go in, because the box can't be answered inside VR
