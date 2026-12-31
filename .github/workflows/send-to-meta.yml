@@ -1,0 +1,48 @@
+name: Send Monkster to Meta
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Get the newest game file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-monkster.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$ID" ]; then echo "::error::Run 'Build Monkster for Meta' first, then run this again"; exit 1; fi
+          gh run download "$ID" --repo "$GITHUB_REPOSITORY" --name monkster-apk --dir game
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT" dump badging game/monkster.apk > look.txt || true
+          head -1 look.txt
+          grep -q "^package: name='io.github.hendolouca.monkster'" look.txt || { echo "::error::This is not the Monkster game file"; exit 1; }
+          CODE=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" look.txt)
+          if [ "${CODE:-0}" -lt 1001 ]; then echo "::error::This is an old game file"; exit 1; fi
+      - name: Get Meta's upload tool
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o ovr-platform-util 'https://www.oculus.com/download_app/?id=5159709737372459&access_token=OC%7C5159709737372459%7C'
+          if [ "$(head -c 4 ovr-platform-util | tail -c 3)" != "ELF" ]; then echo "::error::Meta's upload tool did not download properly"; exit 1; fi
+          chmod +x ovr-platform-util
+          ./ovr-platform-util version
+      - name: Send the game to Meta as a draft
+        env:
+          SECRET: ${{ secrets.META_APP_SECRET }}
+        run: |
+          cd "$RUNNER_TEMP"
+          SECRET=$(printf '%s' "$SECRET" | tr -d ' \r\n')
+          SECRET="${SECRET##*|}"
+          if [ -z "$SECRET" ]; then echo "::error::Add the META_APP_SECRET secret first"; exit 1; fi
+          echo "::add-mask::$SECRET"
+          set +e
+          ./ovr-platform-util upload-quest-build --age-group TEENS_AND_ADULTS --app-id 1548286101709960 --app-secret "$SECRET" \
+            --apk game/monkster.apk --channel store --draft --notes "First version of Monkster" --disable-progress-bar 2>&1 | tee sent.txt
+          R=${PIPESTATUS[0]}
+          if [ "$R" -ne 0 ] || grep -qiE '^ *(error|failed)|\berror:' sent.txt; then
+            echo "::error::Meta did not take the game. The reason is in the lines above."; exit 1
+          fi
+          echo "Sent. It is a draft, so nothing is public yet."
