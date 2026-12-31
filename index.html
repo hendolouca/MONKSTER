@@ -4,6 +4,60 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Monkster</title>
+<script>
+// ---- THE WAITING ROOM: the app opens VR at once and shows the title with a loading bar standing still in front of you. The game takes the same VR session over when it is ready ----
+(function(){
+  var app=/[?&]app=1/.test(location.search)||!!window.getDigitalGoodsService;
+  var W=window.WAITROOM={on:app&&!!navigator.xr,s:null,busy:null,text:'',done:false};
+  function pct(){var b=document.querySelector('#bar i');return b?Math.max(0,Math.min(100,parseFloat(b.style.width)||0)):0;}
+  W.say=function(t){W.text=t;};
+  W.start=function(){
+    if(!W.on||W.busy||W.done)return W.busy;
+    return W.busy=navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']}).then(function(s){
+      W.s=s;s.addEventListener('end',function(){W.s=null;W.busy=null;});
+      try{return room(s).catch(function(e){W.why=String(e);});}catch(e){W.why=String(e);}
+    }).catch(function(e){W.why=String(e);W.busy=null;});
+  };
+  // hand the open session to the game, or nothing if there is none
+  W.take=function(){W.done=true;return Promise.resolve(W.busy).then(function(){var s=W.s;if(s&&W.frame)try{s.cancelAnimationFrame(W.frame);}catch(e){}return s;});};
+  W.tidy=function(){var o=W.gl;W.gl=null;if(o)window.setTimeout(function(){if(o.canvas.remove)o.canvas.remove();var x=o.getExtension('WEBGL_lose_context');if(x)x.loseContext();},1500);};
+  async function room(s){
+    var c=document.createElement('canvas'),gl=W.gl=c.getContext('webgl',{xrCompatible:true,antialias:true,alpha:false});if(gl.makeXRCompatible)await gl.makeXRCompatible();
+    var layer=new XRWebGLLayer(s,gl);s.updateRenderState({baseLayer:layer});
+    var space;try{space=await s.requestReferenceSpace('local-floor');}catch(e){space=await s.requestReferenceSpace('local');}
+    var sh=function(t,x){var o=gl.createShader(t);gl.shaderSource(o,x);gl.compileShader(o);return o;},P=gl.createProgram();
+    gl.attachShader(P,sh(gl.VERTEX_SHADER,'attribute vec2 a;uniform mat4 p,v,m;varying vec2 u;void main(){u=vec2(a.x+.5,.5-a.y);gl_Position=p*v*m*vec4(a,0.,1.);}'));
+    gl.attachShader(P,sh(gl.FRAGMENT_SHADER,'precision mediump float;varying vec2 u;uniform sampler2D t;void main(){gl_FragColor=texture2D(t,u);}'));
+    gl.linkProgram(P);gl.useProgram(P);
+    var b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-.5,-.5,.5,-.5,-.5,.5,.5,.5]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.bindAttribLocation(P,0,'a');gl.linkProgram(P);gl.useProgram(P);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    var U={p:gl.getUniformLocation(P,'p'),v:gl.getUniformLocation(P,'v'),m:gl.getUniformLocation(P,'m')},card=document.createElement('canvas');card.width=1024;card.height=512;var g=card.getContext('2d'),tex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,tex);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    var was='',M=null,frames=0;
+    function paint(now){
+      var k=Math.round(pct()),dots=Math.floor(now/400)%4,key=k+'|'+dots+'|'+W.text;if(key===was)return;was=key;
+      g.fillStyle='#071018';g.fillRect(0,0,1024,512);g.textAlign='center';g.fillStyle='#ffffff';g.font='bold 132px sans-serif';g.fillText('MONKSTER',512,190,960);
+      if(W.text){var y=300,line='';g.font='bold 46px sans-serif';g.fillStyle='#ffd93d';W.text.split(' ').forEach(function(w){if(g.measureText(line+w).width>900){g.fillText(line,512,y);y+=60;line='';}line+=w+' ';});g.fillText(line,512,y);}
+      else{g.font='bold 48px sans-serif';g.fillStyle='#cfe6ea';g.fillText('LOADING'+'...'.slice(0,dots),512,296);g.strokeStyle='#cfe6ea';g.lineWidth=5;g.strokeRect(202,344,620,44);g.fillStyle='#8b0000';g.fillRect(209,351,606*k/100,30);}
+      gl.bindTexture(gl.TEXTURE_2D,tex);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,card);
+    }
+    function draw(now,f){
+      if(W.done||!W.s)return;W.frame=s.requestAnimationFrame(draw);var pose=f.getViewerPose(space);if(!pose)return;
+      if(!M){var e=pose.transform.matrix,x=-e[8],z=-e[10],l=Math.hypot(x,z)||1;x/=l;z/=l;var q=pose.transform.position; // two and a bit metres in front of where you first look, and it stays there
+        M=new Float32Array([-z*2.2,0,x*2.2,0, 0,1.1,0,0, -x,0,-z,0, q.x+x*2.4,q.y,q.z+z*2.4,1]);}
+      gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(.027,.063,.094,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);paint(now);gl.uniformMatrix4fv(U.m,false,M);
+      for(var i=0;i<pose.views.length;i++){var w=pose.views[i],r=layer.getViewport(w);gl.viewport(r.x,r.y,r.width,r.height);gl.uniformMatrix4fv(U.p,false,w.projectionMatrix);gl.uniformMatrix4fv(U.v,false,w.transform.inverse.matrix);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);}
+      W.frames=++frames;
+    }
+    W.frame=s.requestAnimationFrame(draw);
+  }
+  if(!W.on)return;
+  addEventListener('load',function(){if(!window.THREE)W.say('COULD NOT LOAD. CHECK YOUR WI-FI, THEN CLOSE MONKSTER AND OPEN IT AGAIN');});
+  // the microphone question can only be answered before VR opens, so if it still has to be asked that comes first
+  var off=false,ver=0;try{var m=JSON.parse(localStorage.getItem('forest-me'))||{};off=m.mic===false;ver=+m.mv||0;}catch(e){}
+  var go=function(st){if(ver>=2&&(off||st==='granted'))W.start();};
+  try{navigator.permissions.query({name:'microphone'}).then(function(q){go(q.state);},function(){go('');});}catch(e){go('');}
+})();
+</script>
 <meta name="claude:search" content="Monkster, a multiplayer VR horror game for Meta Quest. You are a gorilla who moves by swinging your arms through a dark misty forest with monsters, a cabin, a watchtower and hidden numbers. One Enter VR button starts it; it does not run on phones or computers.">
 <style>
 :root{color-scheme:dark;--bg:#071018;--fg:#cfe6ea}
@@ -61,10 +115,10 @@ const MICWANT={echoCancellation:true,noiseSuppression:true,autoGainControl:true}
       const end=a=>{if(MICQ.answer!==null)return;MICQ.answer=a;box.hidden=true;ok();};
       const get=()=>{ // the headset's own Allow box. The mic that comes back is kept, so it never has to be asked for again inside VR
         if(MICQ.waiting)return;MICQ.waiting=true;head.textContent='Press ALLOW so your friends can hear you';yes.textContent='ASK AGAIN';
-        navigator.mediaDevices.getUserMedia({audio:MICWANT}).then(v=>{if(MICQ.stream||MICQ.answer===false){for(const t of v.getTracks())t.stop();}else MICQ.stream=v;end(true);},()=>{
-          MICQ.waiting=false;if(MICQ.answer!==null)return;head.textContent='Your headset is blocking the microphone';text.textContent='In your Quest go to Settings, then Privacy and Safety, then App Permissions, then Microphone. Turn on Monkster and Browser. Then press TRY AGAIN.';yes.textContent='TRY AGAIN';no.textContent='PLAY WITHOUT IT';});
+        navigator.mediaDevices.getUserMedia({audio:MICWANT}).then(v=>{if(MICQ.stream||MICQ.answer===false){for(const t of v.getTracks())t.stop();}else MICQ.stream=v;end(true);if(window.WAITROOM)WAITROOM.start();},()=>{
+          if(window.WAITROOM)WAITROOM.start();MICQ.waiting=false;if(MICQ.answer!==null)return;head.textContent='Your headset is blocking the microphone';text.textContent='In your Quest go to Settings, then Privacy and Safety, then App Permissions, then Microphone. Turn on Monkster and Browser. Then press TRY AGAIN.';yes.textContent='TRY AGAIN';no.textContent='PLAY WITHOUT IT';});
       };
-      yes.onclick=()=>{MICQ.waiting=false;get();};no.onclick=()=>end(false);
+      yes.onclick=()=>{MICQ.waiting=false;get();};no.onclick=()=>{end(false);if(window.WAITROOM)WAITROOM.start();};
       if(!off)get();
     });
   }
@@ -1305,7 +1359,7 @@ function swing(dt){
     const reach_=h.local.distanceTo(head),most=GT.reach;if(reach_>most)h.local.sub(head).multiplyScalar(most/reach_).add(head);
     const pt=h.local.clone().add(rig.position),hit=touch(pt,BM.here&&h.prev),pad=false;
     h.rest=null;
-    if(BM.here&&bmCut(hands.indexOf(h))){h.anchor=null;h.climb=false;continue;}
+    if(AWAY.on||BM.here&&bmCut(hands.indexOf(h))){h.anchor=null;h.climb=false;continue;}
     if(h.climb&&(!h.anchor||still||h.squeeze<0.5)){h.climb=false;h.anchor=null;if(!still&&!h.pad)vel.multiplyScalar(0.3);h.pad=false;}
     if(still){h.anchor=null;h.rest=hit;if(hit)resting++;}
     else if(h.climb||(h.squeeze>=0.5&&!h.cam&&(pad||climbable(pt)))){if(!h.climb){h.anchor=pt.clone();h.climb=true;h.pad=pad;}push.add(h.anchor).sub(pt);n++;}
@@ -1707,7 +1761,7 @@ let drop=0,turned=false;
 await tick(0.229);let frames=0,bWas=false;
 // arm calibration: measure how far YOUR hands hang below your eyes, then set the floor to match
 let fitSign=null,fitTime=0;
-const POPUPS=/^(LET YOUR ARMS|LOWER YOUR ARMS|YOU ARE BANNED|YOU WERE KICKED|REPORT: )/; // no other text floats in front of you
+const POPUPS=/^(PICK UP YOUR CONTROLLERS|LET YOUR ARMS|LOWER YOUR ARMS|YOU ARE BANNED|YOU WERE KICKED|REPORT: )/; // no other text floats in front of you
 let bmTalk=false; // only the Be The Monster clock and news
 function askFit(line1,line2,secs=60){
   if(!bmTalk&&!POPUPS.test(line1)){if(line1==='ARMS FITTED'&&fitSign)fitSign.m.visible=false;return;}
@@ -1730,7 +1784,18 @@ function fitArms(){
   vel.set(0,0,0);history.length=0;hands.forEach(h=>h.anchor=null);armsHold=1;
   me.eye=eyeH;saveMe();askFit('ARMS FITTED','LIFT YOUR HANDS TO MOVE',3);
 }
+const AWAY={on:false,hid:[],none:0};
+function awayTick(dt){ // true while you are on your own and Meta's menu is open: everything waits for you
+  const s=renderer.xr.isPresenting&&renderer.xr.getSession(),on=!!s&&!!s.visibilityState&&s.visibilityState!=='visible';
+  if(on!==AWAY.on){AWAY.on=on;if(!on)for(const h of hands){if(h.kept&&!h.source&&[...s.inputSources||[]].includes(h.kept))h.source=h.kept;h.kept=null;h.prev=null;}history.length=0;vel.set(0,0,0);}
+  if(on)for(const h of hands){if(h.source){h.kept=h.source;h.source=null;}h.bend=h.squeeze=0;h.anchor=null;h.climb=false;}
+  else if(s&&READY){const any=[...s.inputSources].some(q=>q.gamepad&&q.handedness!=='none');AWAY.none=any?0:AWAY.none+dt;if(AWAY.none>4&&dying<0){AWAY.none=1;askFit('PICK UP YOUR CONTROLLERS','YOU NEED BOTH TO PLAY',3.2);}}
+  return on&&!friends.size&&!links.size;
+}
+function awayHide(){AWAY.hid.length=0;if(!AWAY.on)return;for(const o of [...hands.map(h=>h.mesh),myRig&&myRig.arms,myRig&&myRig.hands,TAB.g,BM.me&&BM.me.g])if(o&&o.visible){o.visible=false;AWAY.hid.push(o);}}
+function awayShow(){for(const o of AWAY.hid)o.visible=true;AWAY.hid.length=0;}
 function sticks(){
+  if(AWAY.on)return;
   const s=renderer.xr.getSession&&renderer.xr.getSession();if(!s)return;
   let a=false,b=false;
   for(const src of s.inputSources)if(src.handedness==='right'&&src.gamepad){const k=src.gamepad.buttons;a=!!(k[4]&&k[4].pressed);b=!!(k[5]&&k[5].pressed);}
@@ -3704,12 +3769,21 @@ function twinTick(){
   }
   TWIN.list.forEach((k,i)=>{const o=src[i];k.material=o.material;k.matrix.multiplyMatrices(TWIN.flip,o.isSkinnedMesh?o.matrix:o.matrixWorld);k.matrixWorldNeedsUpdate=true;});
 }
+const ICE={g:null,m:null};
+function iceOn(hand,on){ // a lump of ice round a frozen hand
+  let c=hand.children.find(q=>q.userData.ice);if(!on){if(c)c.visible=false;return;}
+  if(!c){
+    if(!ICE.g){ICE.g=new THREE.IcosahedronGeometry(0.17,1);const P=ICE.g.attributes.position;for(let i=0;i<P.count;i++){const k=1+0.13*Math.sin(P.getX(i)*61+P.getY(i)*47+P.getZ(i)*83);P.setXYZ(i,P.getX(i)*k,P.getY(i)*k,P.getZ(i)*k*1.25);}ICE.g.computeVertexNormals();ICE.m=new THREE.MeshPhongMaterial({color:0x9fe8ff,emissive:0x2a7f9f,specular:0xffffff,shininess:90,transparent:true,opacity:0.62,flatShading:true,depthWrite:false});}
+    c=new THREE.Mesh(ICE.g,ICE.m);c.userData.ice=c.userData.soft=true;hand.add(c);
+  }
+  c.visible=true;
+}
 function rigTick(){
   if(!myRig)myRig=rigMake(myBody);
   const tn=performance.now(),fd=Math.min(0.1,(tn-(rigTick.at||tn))/1000);rigTick.at=tn;faceTick(myRig,tn-(VX.lvlAt||-1e4)<150&&me.mic!==false&&micTrack()&&micTrack().enabled?VX.lvl:0,fd);
-  rigPose(myRig,fur.color.getHex(),i=>{const h=hands[i];return {o:h.mesh,off:BM.here&&bmCut(i),bend:[h.fingers[0].root.rotation.x,h.fingers[0].tip.rotation.x,h.thumb.root.rotation.x,h.thumb.tip.rotation.x]};},!(BM.here&&bmMon(myId)));
+  rigPose(myRig,fur.color.getHex(),i=>{const h=hands[i];iceOn(h.mesh,BM.here&&bmCut(i)&&!bmMon(myId));return {o:h.mesh,off:false,bend:[h.fingers[0].root.rotation.x,h.fingers[0].tip.rotation.x,h.thumb.root.rotation.x,h.thumb.tip.rotation.x]};},!(BM.here&&bmMon(myId)));
   const all=[...friends.values()];if(MIMIC.f)all.push(MIMIC.f);
-  for(const f of all){if(!f.rig)f.rig=rigMake(f.body);rigPose(f.rig,f.hideF.color.getHex(),i=>{const l=f.limbs[i],g=l.digits;return {o:l.hand,off:(f.cut||0)>>i&1,bend:[g[0].r.rotation.x,g[0].t.rotation.x,g[2].r.rotation.x,g[2].t.rotation.x]};},f.bodyF.visible);}
+  for(const f of all){if(!f.rig)f.rig=rigMake(f.body);rigPose(f.rig,f.hideF.color.getHex(),i=>{const l=f.limbs[i],g=l.digits;iceOn(l.hand,(f.cut||0)>>i&1);return {o:l.hand,off:0,bend:[g[0].r.rotation.x,g[0].t.rotation.x,g[2].r.rotation.x,g[2].t.rotation.x]};},f.bodyF.visible);}
   for(const [id,f] of friends)if(f.rig)faceTick(f.rig,isBlocked(f.uid)?0:loudOf(id),fd);
 }
 function rigDrop(f){if(!f.rig)return;scene.remove(f.rig.arms,f.rig.hands);for(const k in f.rig.m)f.rig.m[k].dispose();f.rig.faceM.dispose();if(f.rig.skel.boneTexture)f.rig.skel.boneTexture.dispose();}
@@ -4838,7 +4912,7 @@ const goreG=new THREE.Group();await tick(0.568);scene.add(goreG);goreG.visible=f
   await tick(0.608);const ball=(list,r,x,y,z,sx=1,sy=1,sz=1,rough=0)=>{const geo=new THREE.SphereGeometry(r,r>0.09?8:5,r>0.09?6:4),P=geo.attributes.position;
     for(let v=0;v<P.count;v++){const X=P.getX(v),Y=P.getY(v),Z=P.getZ(v),b=1+rough*(Math.sin(X*97+x*7)*0.28+Math.sin(Y*83+Z*71)*0.22);P.setXYZ(v,X*b*sx,Y*b*sy,Z*b*sz);}
     geo.computeVertexNormals();geo.translate(x,y,z);list.push(geo);return geo;};
-  await tick(0.609);const lumps=(x,z,n,r,wide)=>{for(let k=0;k<n;k++){const s_=0.04+rnd()*rnd()*r;ball(Q.meat,s_,x+(rnd()-0.5)*wide,s_*0.4,z+(rnd()-0.5)*wide,1,0.55,1,1);}};
+  await tick(0.609);const lumps=(x,z,n,r,wide)=>{return;for(let k=0;k<n;k++){const s_=0.04+rnd()*rnd()*r;ball(Q.meat,s_,x+(rnd()-0.5)*wide,s_*0.4,z+(rnd()-0.5)*wide,1,0.55,1,1);}};
   await tick(0.610);const boneAt=(x,z,l,a,r=0.022)=>{const shaft=new THREE.CylinderGeometry(r,r,l,5,1,true);shaft.rotateZ(Math.PI/2);const ends=[shaft];
     for(const s of [-1,1])for(const t of [-1,1]){const e=new THREE.SphereGeometry(r*1.45,5,4);e.translate(s*l/2,0,t*r);ends.push(e);}
     for(const e of ends){e.rotateY(a);e.translate(x,r*1.6,z);Q.bone.push(e);}};
@@ -4848,7 +4922,7 @@ const goreG=new THREE.Group();await tick(0.568);scene.add(goreG);goreG.visible=f
   await tick(0.612);const ribs=(x,z,a)=>{const dx=Math.sin(a),dz=Math.cos(a);boneAt(x,z,0.62,a-Math.PI/2,0.02);
     for(let k=0;k<5;k++){const geo=new THREE.TorusGeometry(0.19-k*0.014,0.015,4,10,Math.PI);geo.rotateY(a);geo.translate(x+dx*(k*0.1-0.2),0.02,z+dz*(k*0.1-0.2));Q.bone.push(geo);}};
   await tick(0.613);const guts=(x,z)=>{let px=x,pz=z,a=rnd()*6.283;const pts=[];for(let k=0;k<11;k++){pts.push(new THREE.Vector3(px,0.04+rnd()*0.06,pz));a+=1+(rnd()-0.5)*2.2;px+=Math.cos(a)*0.19+(x-px)*0.25;pz+=Math.sin(a)*0.19+(z-pz)*0.25;}
-    Q.gut.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),42,0.042,5));lumps(x,z,3,0.09,0.6);};
+    };
   await tick(0.614);const kinds=[
     (x,z)=>{decal(x,z,2.6,2.6,rnd()<0.5?0:1);lumps(x,z,6,0.17,0.9);for(let k=0;k<2;k++)boneAt(x+(rnd()-0.5),z+(rnd()-0.5),0.3+rnd()*0.2,rnd()*6.3);}, // a kill: pool, meat, bones
     (x,z)=>{decal(x,z,3,3,2);decal(x+0.5,z-0.4,1.6,1.6,2);}, // splatter
@@ -4861,7 +4935,7 @@ const goreG=new THREE.Group();await tick(0.568);scene.add(goreG);goreG.visible=f
     (x,z)=>{decal(x,z,1.8,1.8,0);for(let k=0,n=3+rnd()*4;k<n;k++)skull(x+(rnd()-0.5)*1.1,z+(rnd()-0.5)*1.1,rnd()*6.3);for(let k=0;k<4;k++)boneAt(x+(rnd()-0.5)*1.4,z+(rnd()-0.5)*1.4,0.25+rnd()*0.2,rnd()*6.3);}, // a pile of skulls
     (x,z)=>{const a=rnd()*6.283,dx=Math.sin(a),dz=Math.cos(a),at=(f,side)=>[x+dx*f+dz*side,z+dz*f-dx*side];decal(x,z,2.4,2.4,rnd()<0.5?1:2);
       ribs(x,z,a);skull(...at(0.55,0.04),a+0.4);for(const s of [-1,1]){boneAt(...at(0.12,s*0.34),0.48,a-Math.PI/2+s*0.5);boneAt(...at(-0.62,s*0.14),0.62,a-Math.PI/2+s*0.16,0.028);}}, // a whole skeleton
-    (x,z)=>{decal(x,z,1.5,1.5,1);lumps(x,z,22,0.14,1);ball(Q.meat,0.3,x,0.06,z,1.2,0.5,1,1);boneAt(x+0.1,z,0.55,rnd()*6.3,0.028);}, // a heap of meat
+    (x,z)=>{decal(x,z,1.5,1.5,1);boneAt(x+0.1,z,0.55,rnd()*6.3,0.028);}, // a heap of meat
   ];
   // each patch of the map has its own couple of kinds, and every kind turns up in several patches
   await tick(0.615);const spots=[];
@@ -5382,7 +5456,7 @@ await tick(0.774);{
     for(let k=0;k<5;k++){const z=0.24-k*0.11;bone(torso,[s*0.24,1.27,z],[s*0.4,1.1,z-0.02],0.022,0.016,boneM);bone(torso,[s*0.4,1.1,z-0.02],[s*0.29,0.9,z-0.03],0.016,0.005,boneM);}
   }
   await tick(0.799);for(const [x,y,z,r] of [[0.09,1.29,-0.38,0.13],[-0.17,1.2,-0.62,0.1],[0.05,1.12,-0.92,0.09],[-0.08,1.35,0.08,0.08]])lump(torso,x,y,z,r,r*0.6,r,goreM,0.3);
-  await tick(0.800);const guts=new THREE.Group();await tick(0.801);guts.position.set(0,0.86,-0.14);await tick(0.802);torso.add(guts);
+  await tick(0.800);const guts=new THREE.Group();await tick(0.801);guts.position.set(0,0.86,-0.14);guts.visible=false;await tick(0.802);torso.add(guts);
   await tick(0.803);for(const [x0,z0,drop] of [[0.1,0.1,0.56],[-0.12,-0.16,0.7],[0.02,-0.02,0.42]]){
     await tick(0.804);const pts=[[x0,0,z0],[x0*2.3,-drop*0.55,z0+0.08],[x0*0.6,-drop,z0-0.06],[-x0*0.8,-drop*0.6,z0-0.16],[-x0,0.02,z0-0.2]].map(q=>new THREE.Vector3(...q));
     guts.add(shaded3(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),32,0.036,7),gutM));
@@ -7391,12 +7465,15 @@ vr.onclick=async()=>{
   if(voice)MICBAR.start(voice);else if(micOK&&!voiceAsked)voiceStart(); // already allowed, so no box pops up
   tell('');if(renderer.xr.setFramebufferScaleFactor)renderer.xr.setFramebufferScaleFactor(/Quest 2/i.test(navigator.userAgent)?1.1:1.3); // sharper than the headset's own setting
   try{
-    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+    const early=window.WAITROOM?await WAITROOM.take():null,s=early||await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
     RATE.start(s);
     camera.position.y=0;camera.rotation.set(0,0,0);rig.rotation.y=0;
     renderer.xr.setReferenceSpaceType('local-floor');
     s.addEventListener('end',()=>{if(fitSign)fitSign.m.visible=false;camera.position.set(0,1.6,0);rig.position.y=0;rig.rotation.y=0;body.position.y=0;drop=0;frames=0;vel.set(0,0,0);hands.forEach(h=>h.anchor=null);});
     await renderer.xr.setSession(s);
+    if(early){ // controllers that were already on before the game was ready have to be introduced to it
+      const list=[...s.inputSources];if(list.length)s.dispatchEvent(new XRInputSourcesChangeEvent('inputsourceschange',{session:s,added:list,removed:[]}));WAITROOM.tidy();
+    }
     if(!voice&&me.mic!==false)setTimeout(askMic,2500);
     const layer=s.renderState.baseLayer;RATE.layer=layer&&layer.fixedFoveation!==undefined&&layer.fixedFoveation!==null?layer:null;RATE.blur(0.3);
   }catch(e){tell('VR did not start: '+e.name+' - '+e.message)}
@@ -9996,7 +10073,7 @@ function bmPlace(){ // where you start: the monsters in one spot, everybody else
 }
 // ---- coming apart: a puff of stuffing with a little red in it, and nothing left lying about ----
 const BFLUFF=glow('255,248,235');
-function bmPuff(x,y,z,n,red=0){for(let i=0;i<n;i++){const o=new THREE.Sprite(new THREE.SpriteMaterial({map:BFLUFF,color:i<n*red?0xc01a1a:0xffffff,transparent:true,depthWrite:false}));o.scale.setScalar(0.06+Math.random()*0.1);o.position.set(x,y,z);scene.add(o);BM.arms.push({o,v:new THREE.Vector3((Math.random()-0.5)*2.4,Math.random()*2,(Math.random()-0.5)*2.4),t:1.1,puff:true,g:1.5});}}
+function bmPuff(x,y,z,n,red=0){for(let i=0;i<n;i++){const o=new THREE.Sprite(new THREE.SpriteMaterial({map:BFLUFF,color:i<n*red?0x8fe0ff:0xffffff,transparent:true,depthWrite:false}));o.scale.setScalar(0.06+Math.random()*0.1);o.position.set(x,y,z);scene.add(o);BM.arms.push({o,v:new THREE.Vector3((Math.random()-0.5)*2.4,Math.random()*2,(Math.random()-0.5)*2.4),t:1.1,puff:true,g:1.5});}}
 function bmLoose(p){bmPuff(p.x,p.y,p.z,12,0.4);if(ac){const o=out3d(p);tone(o,'square',520,90,0.16,0.35);hiss(o,'highpass',1800,0.14,0.4);}}
 function bmRip(p,own){bmPuff(p.x,p.y,p.z,30,0.55);if(ac){const o=own?ac.destination:out3d(p);hiss(o,'bandpass',1500,0.35,0.8);hiss(o,'lowpass',600,0.3,0.7);tone(o,'sawtooth',260,45,0.4,0.4);}}
 function bmBits(dt){BM.arms=BM.arms.filter(a=>{a.t-=dt;const p=a.o.position;a.v.y-=a.g*dt;p.addScaledVector(a.v,dt);a.o.material.opacity=Math.max(0,a.t);a.v.multiplyScalar(1-dt*2.5);if(a.t>0)return true;scene.remove(a.o);a.o.material.dispose();return false;});}
@@ -10008,7 +10085,7 @@ function bmFriends(dt){
     const mon=bmMon(id)&&!isBlocked(f.uid),gone=bmPlay()&&bmDead(id)&&!ghost,cut=bmPlay()?BM.s.cut[id]||0:0;
     if(mon){if(!f.slash)f.slash=slasher();const b=f.bodyF.position;bmShow(f,false);f.slash.g.visible=true;slashPose(f.slash,b.x,Math.max(floorAt(b.x,b.z,b.y-0.6),b.y-0.62),b.z,f.bodyF.rotation.y,f.limbs.map(l=>l.hand),f.slash.walk+=dt*3);}
     else{if(f.slash)f.slash.g.visible=false;if(gone)bmShow(f,false);}
-    f.cut=mon||gone?0:cut;if(f.cut)f.limbs.forEach((l,i)=>{if(cut>>i&1)l.upper.visible=l.lower.visible=l.elbow.visible=l.delt.visible=false;});
+    f.cut=mon||gone?0:cut;
   }
 }
 // ---- the pings ----
@@ -10035,7 +10112,7 @@ function bmVoice(h,id){ // called for everyone you can hear, every frame
 // ---- the boards ----
 const BB={vote:[-4.4,0,4.4].map((x,i)=>{const q=panel(3.2,1.25,820,320);q.m.position.set(BMX+x,1.1,-3.32);q.m.rotation.x=-0.16;q.m.userData.soft=true;screens.push([q,()=>{if(!BM.here)return;if(BM.s.p==='vote'){bmAsk({k:'vote',m:i});blip(760,0.08,0.12,'triangle');}else blip(180,0.15,0.1);}]);return q;}),big:panel(15.4,3.5,1408,320),how:panel(7.5,3,1200,480),key:''};
 BB.big.m.position.set(BMX,5.9,-11.88);BB.how.m.position.set(BMX+4.4,2.25,11.93);BB.how.m.rotation.y=Math.PI;for(const q of [BB.big,BB.how,...BB.vote]){q.m.userData.soft=true;q.m.visible=false;}
-{const g=BB.how.g;g.fillStyle='#0b1730';g.fillRect(0,0,1200,480);g.strokeStyle='#2f8bff';g.lineWidth=10;g.strokeRect(8,8,1184,464);g.textAlign='center';g.fillStyle='#8fd0ff';g.font='bold 64px sans-serif';g.fillText('HOW TO PLAY',600,82);g.font='bold 37px sans-serif';[['PLAYERS: hide and run for 5 minutes','#fff'],['MONSTER: squeeze a grip to grab somebody and hold on','#ff7a6a'],['Then grab them with your other hand too and pull them apart','#ff7a6a'],['Every 1 minute 30 seconds everyone gets pinged for 2 seconds','#fff'],['When you are out: squeeze a grip to fly','#8fd0ff'],['The portal takes you back when you are out or the round ends','#d9b0ff']].forEach(([t,c],i)=>{g.fillStyle=c;g.fillText(t,600,150+i*56,1130);});}
+{const g=BB.how.g;g.fillStyle='#0b1730';g.fillRect(0,0,1200,480);g.strokeStyle='#2f8bff';g.lineWidth=10;g.strokeRect(8,8,1184,464);g.textAlign='center';g.fillStyle='#8fd0ff';g.font='bold 64px sans-serif';g.fillText('HOW TO PLAY',600,82);g.font='bold 37px sans-serif';[['PLAYERS: hide and run for 5 minutes','#fff'],['MONSTER: squeeze a grip to grab somebody and hold on','#ff7a6a'],['Then hold on with your other hand too and pull to freeze them','#ff7a6a'],['Every 1 minute 30 seconds everyone gets pinged for 2 seconds','#fff'],['When you are out: squeeze a grip to fly','#8fd0ff'],['The portal takes you back when you are out or the round ends','#d9b0ff']].forEach(([t,c],i)=>{g.fillStyle=c;g.fillText(t,600,150+i*56,1130);});}
 function bmBoards(ids){
   const S=BM.s,t=Math.ceil(S.t),cnt=[0,0,0];for(const id in S.votes)if(ids.includes(id)&&cnt[S.votes[id]]!==undefined)cnt[S.votes[id]]++;const mine=S.votes[myId],key=[S.p,S.p==='wait'?0:t,cnt,mine,ids.length,S.win,S.mode].join();if(key===BB.key)return;BB.key=key;
   const clk=Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
@@ -10059,7 +10136,7 @@ function bmHands(dt){
     if(!on&&BM.sq[w]){if(BM.rip&&BM.rip.w===w)BM.rip=null;if(BM.grab&&BM.grab.w===w){BM.grab=BM.rip=null;bmAsk({k:'drop'});}}
     BM.sq[w]=on;if(!on){if(BM.no===w)BM.no=-1;continue;}
     if(!BM.grab){let best=null,bd=first?BGRAB:0.34;for(const [id,f] of friends){if(!bmAlive(id)||isBlocked(f.uid)||S.held[id])continue;const d=bmNear(f,id,q)[1];if(d<bd){bd=d;best=id;}} // squeeze near them, or keep squeezing until you touch them
-      if(best){BM.grab={id:best,w,t:0};BM.rip=null;bmAsk({k:'grab',v:best,h:w});blip(140,0.12,0.25,'sawtooth');bmBuzz(h,0.9,90);if(BM.taught++<3)bmSay('GOT ONE!','GRAB WITH YOUR OTHER HAND TOO AND PULL',3);}}
+      if(best){BM.grab={id:best,w,t:0};BM.rip=null;bmAsk({k:'grab',v:best,h:w});blip(140,0.12,0.25,'sawtooth');bmBuzz(h,0.9,90);if(BM.taught++<3)bmSay('GOT ONE!','HOLD ON WITH BOTH HANDS AND PULL TO FREEZE THEM',3);}}
     else if(BM.grab.w!==w&&BM.no!==w&&!BM.rip&&S.held[BM.grab.id]===myId){const f=friends.get(BM.grab.id),[part,d]=bmNear(f,BM.grab.id,q);if(d<(first?BGRAB:0.34)){BM.rip={w,part,from:q.distanceTo(hands[1-w].mesh.position),k:0};blip(110,0.1,0.25,'sawtooth');bmBuzz(h,0.9,90);}}
   }
   const R=BM.rip;if(R&&BM.grab){const d=hands[0].mesh.position.distanceTo(hands[1].mesh.position),k=(d-R.from)/BPULL;if(Math.floor(k*4)>Math.floor(R.k*4)&&k<1){blip(90+k*160,0.09,0.2,'sawtooth');for(const h of hands)bmBuzz(h,0.3+k*0.6,60);}R.k=k;
@@ -10090,7 +10167,7 @@ function bmTick(dt,time){
   if(BM.outT>0){BM.outT-=dt;dark.visible=true;dark.position.copy(eye);dark.material.opacity=Math.min(1,(1.6-BM.outT)*1.4);p.copy(drawn);vel.set(0,0,0);if(BM.outT<=0){dark.visible=false;if(BM.next==='d'){spawnAt({at:[Math.max(BMC-BMW+4,Math.min(BMC+BMW-4,x)),BMG+0.4,Math.max(4-BMD,Math.min(BMD-4,z))],face:yaw});BM.fly=true;}else{const l=BK.spots,q=l[Math.floor(Math.random()*l.length)];spawnAt({at:[q[0],q[3],q[1]],face:yaw});BM.froze=3;}}}
   map=inMap(p.x);x=p.x+o.x;z=p.z+o.z; // you may just have been moved
   // arms and friends that were caught
-  for(const id in S.cut){const c=S.cut[id]&3,b=BM.lost[id]||0;if(c===b||S.p!=='play')continue;BM.lost[id]=c;const f=friends.get(id);for(const i of [0,1])if((c&~b)>>i&1){if(id===myId){const a=bv[0].copy(hands[i].mesh.position);bmLoose(a);bmSay(c===3?'BOTH ARMS ARE GONE':'YOUR '+(i?'RIGHT':'LEFT')+' ARM IS GONE',c===3?'YOU CAN\'T MOVE':'ONE ARM LEFT TO RUN WITH',3);}else if(f)bmLoose(bv[0].copy(f.limbs[i].elbow.position));}}
+  for(const id in S.cut){const c=S.cut[id]&3,b=BM.lost[id]||0;if(c===b||S.p!=='play')continue;BM.lost[id]=c;const f=friends.get(id);for(const i of [0,1])if((c&~b)>>i&1){if(id===myId){const a=bv[0].copy(hands[i].mesh.position);bmLoose(a);bmSay(c===3?'BOTH ARMS ARE FROZEN':'YOUR '+(i?'RIGHT':'LEFT')+' ARM IS FROZEN',c===3?'YOU CAN\'T MOVE':'ONE ARM LEFT TO RUN WITH',3);}else if(f)bmLoose(bv[0].copy(f.limbs[i].elbow.position));}}
   if(bmPlay())for(const id of [...S.dead,...S.mon])if(id!==myId&&BM.role&&!BM.lost['x'+id]){BM.lost['x'+id]=1;const f=friends.get(id);if(f&&S.t<BM_TIME-BM_LEAD)bmRip(f.bodyF.position);}
   // the clock: a reminder every 30 seconds, a ping every minute and a half
   if(bmPlay()&&BM.role){const a=Math.ceil(BM.last/30),b=Math.ceil(S.t/30);if(b<a&&S.t>1&&S.t<BM_TIME-5){const t=b*30,m=Math.floor(t/60),s=t%60;bmSay((m?m+(m>1?' MINUTES':' MINUTE'):'')+(m&&s?' ':'')+(s?s+' SECONDS':''),(BM_TIME-t)%90===0?'REMAIN. EVERYONE IS PINGED!':'REMAIN',3.5,'t'+t);if((BM_TIME-t)%90===0&&ac){tone(ac.destination,'sine',1200,900,0.5,0.25);tone(ac.destination,'sine',1200,900,0.5,0.2,0.6);}}
@@ -10117,7 +10194,7 @@ function bmTick(dt,time){
 }
 // your own body: the monster's gloves and sleeves, or a missing arm. Runs after your hands and arms have been placed
 function bmBody(dt){
-  if(!BM.here)return;const mon=bmMon(myId),S=BM.me;me4.visible=!mon;S.g.visible=mon;hands.forEach((h,i)=>{h.mesh.visible=!mon&&!bmCut(i);});for(const [i,a] of arms.entries())a.upper.visible=a.lower.visible=a.elbow.visible=a.delt.visible=!mon&&!bmCut(i);
+  if(!BM.here)return;const mon=bmMon(myId),S=BM.me;me4.visible=!mon;S.g.visible=mon;hands.forEach((h,i)=>{h.mesh.visible=!mon;});for(const [i,a] of arms.entries())a.upper.visible=a.lower.visible=a.elbow.visible=a.delt.visible=!mon;
   if(mon){const b=me4.position;slashPose(S,b.x,Math.max(floorAt(b.x,b.z,b.y-0.6),b.y-0.62),b.z,me4.rotation.y,hands.map(h=>h.mesh));S.b.visible=false;}
 }
 addEventListener('keydown',e=>{if(e.code==='KeyG')BM.key=true;if(e.code==='KeyH')BM.key2=true;});addEventListener('keyup',e=>{if(e.code==='KeyG')BM.key=false;if(e.code==='KeyH')BM.key2=false;});
@@ -10125,6 +10202,7 @@ await tick(0.99705);
 await tick(0.9973);renderer.setAnimationLoop(()=>{
   {const now=performance.now();if(now-HUB.frame>900)HUB.woke=now;HUB.frame=now;const l=leader();if(l&&!HUB.lead)takeOver();HUB.lead=l;}
   const real=clock.getDelta(),dt=Math.min(real,0.05),time=clock.elapsedTime;fpsTick();RATE.tick(real);storeTick(performance.now());RAIN.value=time*140%360;
+  if(awayTick(dt)){awayHide();renderer.render(scene,camera);awayShow();return;}
   if(!renderer.xr.isPresenting)camera.rotation.set(pitch,yaw,0,'YXZ');
   prepare();addMirror();
   if(dying<0&&renderer.xr.isPresenting){sticks(dt);swing(dt||0.008);}
@@ -10174,7 +10252,7 @@ await tick(0.9973);renderer.setAnimationLoop(()=>{
   if(mirror)mirror.visible=rig.position.distanceTo(mirror.position)<6;
   snapTurn();
   drawn.copy(rig.position);{const h=renderer.xr.isPresenting?head:{x:0,z:0};HEADAT.x=drawn.x+h.x;HEADAT.z=drawn.z+h.z;HEADAT.ok=true;}
-  if(renderer.xr.isPresenting||warm>0){warm--;CAM.fresh_=false;camTick(dt);const au=scene.autoUpdate;if(CAM.fresh_&&!CAM.out)scene.autoUpdate=false;renderer.render(scene,camera);scene.autoUpdate=au;if(EYE.want){EYE.want=false;eyeGrab();}} // where everything is was just worked out for the camera's picture // nothing is drawn outside VR
+  if(renderer.xr.isPresenting||warm>0){warm--;CAM.fresh_=false;camTick(dt);const au=scene.autoUpdate;if(CAM.fresh_&&!CAM.out)scene.autoUpdate=false;awayHide();renderer.render(scene,camera);awayShow();scene.autoUpdate=au;if(EYE.want){EYE.want=false;eyeGrab();}} // where everything is was just worked out for the camera's picture // nothing is drawn outside VR
 });
 // voice needs a yes before you go in, because the box can't be answered inside VR
 const micBtn=document.getElementById('mic');
@@ -10194,7 +10272,7 @@ await slimAll(BG);storeStart();await tick(0.998);
 }
 document.getElementById('bar').hidden=true;vr.disabled=false;await tick(0.999);vr.textContent='ENTER VR';
 
-}catch(e){document.getElementById('msg').textContent='The game could not load: '+e.message;console.error(e);}
+}catch(e){if(window.WAITROOM)WAITROOM.say(!navigator.onLine||/THREE|Peer/.test(e.message)?'COULD NOT LOAD. CHECK YOUR WI-FI, THEN CLOSE MONKSTER AND OPEN IT AGAIN':'COULD NOT LOAD. CLOSE MONKSTER AND OPEN IT AGAIN');document.getElementById('msg').textContent='The game could not load: '+e.message;console.error(e);}
 })();
 </script>
 <script>
